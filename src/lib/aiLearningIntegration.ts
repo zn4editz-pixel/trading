@@ -25,7 +25,7 @@ export function runAILearningOnResolved(): {
       continue;
     }
 
-    const aiPred = enhancePredictionMemory(pred);
+    const aiPred = enhancePredictionMemory(pred, pred.fullSnapshot);
     if (aiPred.actualPrice && aiPred.actualPrice > 0) {
       const { selfAnalysis, learningResult } = analyzeAndLearn(
         aiPred, aiPred.actualPrice, aiPred.regime, aiPred.sentimentScore,

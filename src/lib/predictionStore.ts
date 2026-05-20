@@ -1,3 +1,5 @@
+import type { AIFullSnapshot } from './ai/types';
+
 export interface TASnapshot {
   rsi: number; macd: number; adx: number; bollingerWidth: number;
   atr: number; stochRsi: number; supertrendDirection: string;
@@ -53,6 +55,8 @@ export interface StoredPrediction {
   accuracyPercent?: number;
   deviationPercent?: number;
   failureAnalysis?: FailureAnalysis;
+  // Full TA snapshot for AI learning
+  fullSnapshot?: AIFullSnapshot;
   // AI learning extended fields (populated after self-analysis)
   selfAnalysis?: { confidenceWasJustified: boolean; indicatorsHelped: string[]; indicatorsFailed: string[]; volatilityUnderestimated: boolean; sentimentReversed: boolean; regimeWasUnstable: boolean; confidenceTooAggressive: boolean; overallAssessment: string; lessonLearned: string };
   strongestIndicators?: string[];

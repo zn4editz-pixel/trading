@@ -5,7 +5,7 @@ import { calculateIndicators, generateMLPrediction, ensureMLModel, detectSmartMo
 import { type MLModel } from '@/lib/mlEngine';
 import { addPredictions, getExpiryDate, getDateKey, computeTrustMetrics, resolvePending, getResolvedPredictions } from '@/lib/predictionStore';
 import { runAILearningOnResolved, getAILearningReport, getAIIndicatorWeights, getAIIndicatorPerformance, getAIFailurePatterns, getAICalibrationReport, getAILearningSnapshot } from '@/lib/aiLearningIntegration';
-import { getAdaptiveConfidence } from '@/lib/ai';
+import { getAdaptiveConfidence, buildAISnapshot } from '@/lib/ai';
 
 interface NewsItem { id: string; timestamp: string; source: string; region: string; headline: string; sentiment: string; impactScore: number; }
 
@@ -145,6 +145,28 @@ export default function AIAnalyticsHub({ marketMode }: { marketMode: 'INDIAN' | 
     }
     if (Object.keys(models).length > 0) setMlModels(models);
   }, [historyLoading, getHistory]);
+
+  // Build AIFullSnapshot from TA indicators for AI learning
+  function buildSnapshotFromTA(ta: TAIndicators, price: number, volume: number) {
+    return buildAISnapshot(
+      ta.rsi,
+      ta.macd.line, ta.macd.signal, ta.macd.histogram,
+      ta.adx,
+      ta.bollinger.width,
+      ta.bollinger.upper > ta.bollinger.lower ? ((price - ta.bollinger.lower) / (ta.bollinger.upper - ta.bollinger.lower)) * 100 : 50,
+      ta.atr,
+      price > 0 ? (ta.atr / price) * 100 : 0,
+      ta.supertrend.direction,
+      ta.stochRsi,
+      ta.ema[20] || price,
+      ta.ema[50] || price,
+      ta.volumeSma > 0 ? volume / ta.volumeSma : 1,
+      ta.vwap > 0 ? ((price - ta.vwap) / ta.vwap) * 100 : 0,
+      ta.support > 0 ? ((price - ta.support) / price) * 100 : 0,
+      ta.resistance > 0 ? ((ta.resistance - price) / price) * 100 : 0,
+      ta.bollinger.width > 8 ? 'HIGH' : ta.bollinger.width > 5 ? 'MEDIUM' : 'LOW',
+    );
+  }
 
   // Compute predictions on throttle (every 60s) + marketMode/horizonFilter change
   useEffect(() => {
@@ -336,6 +358,7 @@ export default function AIAnalyticsHub({ marketMode }: { marketMode: 'INDIAN' | 
           bollingerWidth: ta.bollinger.width, atr: ta.atr,
           stochRsi: ta.stochRsi, supertrendDirection: ta.supertrend.direction,
         } : null,
+        fullSnapshot: ta ? buildSnapshotFromTA(ta, p.entryPrice, priceMap[p.ticker]?.volume || 0) : undefined,
         reasoning: p.reasoning,
         dailyDirection: dw?.daily.direction, dailyConfidence: dw?.daily.confidence,
         weeklyDirection: dw?.weekly.direction, weeklyConfidence: dw?.weekly.confidence,
@@ -363,6 +386,7 @@ export default function AIAnalyticsHub({ marketMode }: { marketMode: 'INDIAN' | 
           bollingerWidth: ta.bollinger.width, atr: ta.atr,
           stochRsi: ta.stochRsi, supertrendDirection: ta.supertrend.direction,
         } : null,
+        fullSnapshot: ta ? buildSnapshotFromTA(ta, price, priceMap[ticker]?.volume || 0) : undefined,
         reasoning: dw.daily.reasoning,
         dailyDirection: dw.daily.direction, dailyConfidence: dw.daily.confidence,
         weeklyDirection: dw.weekly.direction, weeklyConfidence: dw.weekly.confidence,
