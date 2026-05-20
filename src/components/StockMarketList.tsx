@@ -6,7 +6,8 @@ const INDIAN_TICKERS = ['RELIANCE', 'TCS', 'HDFCBANK', 'INFY', 'ICICIBANK', 'SBI
 const INTL_TICKERS = ['AAPL', 'MSFT', 'GOOGL', 'AMZN', 'NVDA', 'META', 'TSLA', 'JPM', 'V', 'JNJ', 'WMT', 'PG', 'MA', 'UNH', 'HD'];
 
 export default function StockMarketList() {
-  const { stocks, isLive } = useMarketData();
+  const { stocks, connectionStatus } = useMarketData();
+  const isLive = connectionStatus !== 'disconnected';
   const [search, setSearch] = useState('');
   const [sortBy, setSortBy] = useState<'ticker' | 'changePercent' | 'price'>('changePercent');
 
@@ -71,7 +72,8 @@ export default function StockMarketList() {
           <h2 className="text-lg font-bold text-white font-mono tracking-tight">📋 Full Market Stock Lists</h2>
           <p className="text-[9px] text-slate-500 font-mono">
             NSE/BSE · S&P/NYSE/NASDAQ — Real data from Yahoo Finance
-            {!isLive && <span className="text-red-400 ml-2">⚠️ Cached</span>}
+            {connectionStatus === 'disconnected' && <span className="text-red-400 ml-2">⚠️ No connection — data frozen</span>}
+            {connectionStatus === 'drifting' && <span className="text-emerald-600 ml-2">~ smooth</span>}
           </p>
         </div>
         <div className="flex items-center gap-3">
@@ -96,7 +98,7 @@ export default function StockMarketList() {
             <span className="text-[9px] text-slate-500 font-mono bg-slate-950 px-2 py-0.5 rounded-full border border-slate-800">{indianEntries.length} stocks</span>
           </div>
           <span className="text-[8px] text-slate-600 font-mono flex items-center gap-1">
-            <span className={`h-1.5 w-1.5 rounded-full ${isLive ? 'bg-emerald-500 animate-pulse' : 'bg-red-500'}`} /> {isLive ? 'LIVE' : 'CACHED'}
+            <span className={`h-1.5 w-1.5 rounded-full ${connectionStatus === 'disconnected' ? 'bg-red-500' : 'bg-emerald-500 animate-pulse'}`} /> {connectionStatus === 'disconnected' ? 'OFFLINE' : 'LIVE'}{connectionStatus === 'drifting' ? ' ~' : ''}
           </span>
         </div>
         <div className="bg-slate-950/40 rounded-xl p-2">
@@ -126,7 +128,7 @@ export default function StockMarketList() {
             <span className="text-[9px] text-slate-500 font-mono bg-slate-950 px-2 py-0.5 rounded-full border border-slate-800">{intlEntries.length} stocks</span>
           </div>
           <span className="text-[8px] text-slate-600 font-mono flex items-center gap-1">
-            <span className={`h-1.5 w-1.5 rounded-full ${isLive ? 'bg-emerald-500 animate-pulse' : 'bg-red-500'}`} /> {isLive ? 'LIVE' : 'CACHED'}
+            <span className={`h-1.5 w-1.5 rounded-full ${connectionStatus === 'disconnected' ? 'bg-red-500' : 'bg-emerald-500 animate-pulse'}`} /> {connectionStatus === 'disconnected' ? 'OFFLINE' : 'LIVE'}{connectionStatus === 'drifting' ? ' ~' : ''}
           </span>
         </div>
         <div className="bg-slate-950/40 rounded-xl p-2">

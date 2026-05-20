@@ -19,6 +19,10 @@ const LiveMarketPrices = dynamic(() => import('@/components/LiveMarketPrices'), 
   ssr: false,
   loading: () => <div className="flex items-center justify-center h-64 text-slate-500 font-mono text-sm animate-pulse">Loading price feed…</div>,
 });
+const AITrustEngine = dynamic(() => import('@/components/AITrustEngine'), {
+  ssr: false,
+  loading: () => <div className="flex items-center justify-center h-64 text-slate-500 font-mono text-sm animate-pulse">Loading trust engine…</div>,
+});
 
 function WorkspaceView() {
   const { indices, isLive, stocks } = useMarketData();
@@ -170,6 +174,8 @@ function DashboardContent() {
       return <StockMarketList />;
     case 'predictions':
       return <WeeklyPredictions />;
+    case 'trust':
+      return <AITrustEngine />;
     case 'prices':
       return <LiveMarketPrices />;
     default:

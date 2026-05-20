@@ -1,158 +1,402 @@
 'use client';
 import React, { useState, useEffect, useRef, useMemo } from 'react';
-import { useMarketData } from '@/lib/MarketDataContext';
-
-interface StockSignal {
-  ticker: string; name: string; market: 'INDIAN' | 'INTERNATIONAL';
-  currentPrice: number; targetPrice: number; upside: string;
-  riskIndex: 'LOW' | 'MEDIUM' | 'HIGH'; aiReasoning: string;
-  confidence: number; timeframe: string;
-}
+import { useMarketData, type QuoteData } from '@/lib/MarketDataContext';
+import { calculateIndicators, generateMLPrediction, ensureMLModel, detectSmartMoney, computeDailyWeeklyPrediction, assessMarketCondition, buildCandleHistory, type OHLC, type TAIndicators, type PredictionScore, type DailyWeeklyPrediction, type MarketCondition } from '@/lib/technicalAnalysis';
+import { type MLModel } from '@/lib/mlEngine';
+import { addPredictions, getExpiryDate, getDateKey, computeTrustMetrics, resolvePending, getResolvedPredictions } from '@/lib/predictionStore';
+import { runAILearningOnResolved, getAILearningReport, getAIIndicatorWeights, getAIIndicatorPerformance, getAIFailurePatterns, getAICalibrationReport, getAILearningSnapshot } from '@/lib/aiLearningIntegration';
+import { getAdaptiveConfidence } from '@/lib/ai';
 
 interface NewsItem { id: string; timestamp: string; source: string; region: string; headline: string; sentiment: string; impactScore: number; }
 
-interface Prediction {
-  ticker: string; name: string; direction: 'BULLISH' | 'BEARISH'; entry: number; target: number; stopLoss: number;
-  confidence: number; timeframe: string; reasoning: string; probability: number;
-}
+const NEWS_SOURCES = ['Bloomberg', 'Reuters', 'CNBC', 'Financial Times', 'WSJ', 'MoneyControl', 'Economic Times', 'Mint', 'Livemint', 'Investors Chronicle', 'Business Standard', 'Forbes', 'ETMarkets'];
 
-interface HiddenGem {
-  ticker: string; name: string; sector: string; currentPrice: number; targetPrice: number; upside: string;
-  reason: string; catalyst: string; risk: 'LOW' | 'MEDIUM' | 'HIGH'; score: number;
-}
+const PREDICTION_TICKERS = [
+  { ticker: 'RELIANCE', name: 'Reliance Industries Ltd', timeframe: '6-12 months' },
+  { ticker: 'NVDA', name: 'NVIDIA Corporation', timeframe: '3-6 months' },
+  { ticker: 'HDFCBANK', name: 'HDFC Bank Ltd', timeframe: '9-15 months' },
+  { ticker: 'MSFT', name: 'Microsoft Corporation', timeframe: '6-12 months' },
+  { ticker: 'TATASTEEL', name: 'Tata Steel Ltd', timeframe: '1-3 months' },
+  { ticker: 'TSLA', name: 'Tesla Inc', timeframe: '1-3 months' },
+  { ticker: 'TCS', name: 'Tata Consultancy Services', timeframe: '6-12 months' },
+  { ticker: 'AAPL', name: 'Apple Inc', timeframe: '9-15 months' },
+  { ticker: 'SBIN', name: 'State Bank of India', timeframe: '6-12 months' },
+  { ticker: 'AMD', name: 'Advanced Micro Devices', timeframe: '3-6 months' },
+];
 
-interface SignalMeta { ticker: string; name: string; ticker2: string; name2: string; riskIndex: 'LOW' | 'MEDIUM' | 'HIGH'; aiReasoning: string; confidence: number; timeframe: string; upsidePct: number; fallbackPrices: [number, number] }
+const ALL_SCAN_TICKERS = [
+  'RELIANCE', 'TCS', 'HDFCBANK', 'INFY', 'ICICIBANK', 'SBIN', 'BHARTIARTL', 'ITC', 'KOTAKBANK',
+  'LT', 'WIPRO', 'AXISBANK', 'BAJFINANCE', 'MARUTI', 'TITAN', 'ASIANPAINT', 'NTPC', 'POWERGRID',
+  'ONGC', 'ADANIENT', 'TATASTEEL', 'ZOMATO', 'IRFC', 'CDSL',
+  'AAPL', 'MSFT', 'GOOGL', 'AMZN', 'NVDA', 'META', 'TSLA', 'JPM', 'V', 'JNJ', 'WMT', 'PG', 'MA', 'UNH', 'HD', 'AMD', 'PLTR',
+];
 
-const NEWS_SOURCES = ['Bloomberg', 'Reuters', 'CNBC', 'Financial Times', 'WSJ', 'MoneyControl', 'Economic Times', 'Mint', 'Livemint', 'Investors Chronicle', 'Business Standard', 'Forbes', 'ETMarkets', 'The Economic Times', 'Business Today'];
-
-function getPrice(
-  stocks: Record<string, { price: number }>,
-  ticker: string,
-  fallback: number
-): number {
+function getPrice(stocks: Record<string, QuoteData>, ticker: string, fallback: number): number {
   const s = stocks[ticker];
-  /* eslint-disable-next-line @typescript-eslint/no-explicit-any */
-  return (s as any)?.price && (s as any).price > 0 ? (s as any).price : fallback;
+  return s?.price && s.price > 0 ? s.price : fallback;
 }
 
-const PREDICTION_META: { ticker: string; name: string; direction: 'BULLISH' | 'BEARISH'; confidence: number; timeframe: string; reasoning: string; probability: number; upsidePct: number; riskPct: number; fallbackPrice: number }[] = [
-  { ticker: 'RELIANCE', name: 'Reliance Industries Ltd', direction: 'BULLISH', confidence: 88, timeframe: '6-12 months', reasoning: 'Jio IPO unlock + retail demerger could surface $25B+ in shareholder value. Core O2C margins expanding with GRL spreads.', probability: 82, upsidePct: 0.19, riskPct: 0.083, fallbackPrice: 2890 },
-  { ticker: 'NVDA', name: 'NVIDIA Corporation', direction: 'BULLISH', confidence: 92, timeframe: '3-6 months', reasoning: 'Blackwell GPU ramp + enterprise AI adoption acceleration. Data center revenue projected to grow 120% YoY.', probability: 88, upsidePct: 0.26, riskPct: 0.11, fallbackPrice: 875 },
-  { ticker: 'HDFCBANK', name: 'HDFC Bank Ltd', direction: 'BULLISH', confidence: 85, timeframe: '9-15 months', reasoning: 'Post-merger valuation catch-up with HDFC Ltd. NIM expansion and cost synergies of $1.2B expected in FY25-26.', probability: 78, upsidePct: 0.25, riskPct: 0.095, fallbackPrice: 1680 },
-  { ticker: 'MSFT', name: 'Microsoft Corporation', direction: 'BULLISH', confidence: 90, timeframe: '6-12 months', reasoning: 'Azure accelerating + Copilot enterprise adoption. AI revenue run-rate projected to cross $20B by Q4.', probability: 85, upsidePct: 0.20, riskPct: 0.079, fallbackPrice: 418 },
-  { ticker: 'TATASTEEL', name: 'Tata Steel Ltd', direction: 'BEARISH', confidence: 72, timeframe: '1-3 months', reasoning: 'European steel demand weakness + Chinese oversupply flooding export markets. EBITDA margins under pressure.', probability: 65, upsidePct: -0.155, riskPct: 0.095, fallbackPrice: 148 },
-  { ticker: 'TSLA', name: 'Tesla Inc', direction: 'BEARISH', confidence: 78, timeframe: '1-3 months', reasoning: 'Delivery numbers missing whisper expectations. Margin compression from price cuts and Robotaxi delays.', probability: 70, upsidePct: -0.214, riskPct: 0.109, fallbackPrice: 248 },
-  { ticker: 'TCS', name: 'Tata Consultancy Services', direction: 'BULLISH', confidence: 82, timeframe: '6-12 months', reasoning: 'Large deal TCV at record $12.4B. GenAI pipeline conversion accelerating with 300+ active client engagements.', probability: 76, upsidePct: 0.16, riskPct: 0.067, fallbackPrice: 4125 },
-  { ticker: 'AAPL', name: 'Apple Inc', direction: 'BULLISH', confidence: 80, timeframe: '9-15 months', reasoning: 'iPhone 16 super-cycle driven by AI features. Services revenue growing 18% YoY with 1B+ paid subscriptions.', probability: 75, upsidePct: 0.23, riskPct: 0.079, fallbackPrice: 228 },
-  { ticker: 'SBIN', name: 'State Bank of India', direction: 'BULLISH', confidence: 86, timeframe: '6-12 months', reasoning: 'Sovereign-backed asset quality. Credit growth at 16% with NIMs expanding. P/B of 1.4x is deeply discounted vs historical.', probability: 80, upsidePct: 0.23, riskPct: 0.083, fallbackPrice: 834 },
-  { ticker: 'AMD', name: 'Advanced Micro Devices', direction: 'BULLISH', confidence: 74, timeframe: '3-6 months', reasoning: 'MI300X AI chip gaining enterprise traction. Server CPU market share capturing from Intel. Valuation reset makes entry attractive.', probability: 68, upsidePct: 0.33, riskPct: 0.126, fallbackPrice: 158 },
-];
-
-const GEM_META: { ticker: string; name: string; sector: string; reason: string; catalyst: string; risk: 'LOW' | 'MEDIUM' | 'HIGH'; score: number; upsidePct: number; fallbackPrice: number }[] = [
-  { ticker: 'ZOMATO', name: 'Zomato Ltd', sector: 'Internet/E-commerce', reason: 'Blinkit quick-commerce is the real story — 55% market share in 10-min delivery. Revenue run-rate crossed $3B. Restaurants biz turning FCF positive for the first time.', catalyst: 'Q3 EBITDA beat + Blinkit dark store expansion to 700+ stores', risk: 'MEDIUM', score: 88, upsidePct: 0.45, fallbackPrice: 262 },
-  { ticker: 'IRFC', name: 'Indian Railway Finance Corp', sector: 'NBFC', reason: 'Indian Railways capex of $30B+ over next 3 years. IRFC is primary financing arm with government guarantee. Dividend yield of 4.2% with 20% earnings CAGR.', catalyst: 'Budget allocation increase + NMP expansion', risk: 'LOW', score: 92, upsidePct: 0.566, fallbackPrice: 198 },
-  { ticker: 'CDSL', name: 'Central Depository Services Ltd', sector: 'Financial Services', reason: 'Monopoly position in depository space. Every demat account addition feeds directly into revenue. 40%+ ROE with zero debt. Digital India tailwind.', catalyst: 'Demat account growth crossing 15Cr + NSDL premium pricing', risk: 'LOW', score: 90, upsidePct: 0.481, fallbackPrice: 1890 },
-  { ticker: 'WIPRO', name: 'Wipro Ltd', sector: 'IT/Technology', reason: 'AI/ML engineering services leader with 60%+ revenue from US clients. High margin IT operations with strong GenAI pipeline conversion. Attractive valuation at 22x PE with expanding margins.', catalyst: 'Large deal TCV acceleration + GenAI consulting engagements up 40% QoQ', risk: 'LOW', score: 80, upsidePct: 0.28, fallbackPrice: 450 },
-  { ticker: 'TITAN', name: 'Titan Company Ltd', sector: 'Consumer/Retail', reason: 'Post-COVID luxury demand boom is structural. Occupancy rates at 92%+ across portfolio. Strong same-store sales growth with jewelry segment expanding at 18% CAGR.', catalyst: 'Wedding season jewelry demand + new store additions in tier-2 cities', risk: 'MEDIUM', score: 85, upsidePct: 0.32, fallbackPrice: 3400 },
-  { ticker: 'HDFCBANK', name: 'HDFC Bank Ltd', sector: 'Financial Services', reason: 'India\'s largest private bank with dominant franchise. Strong asset quality with NPAs at decade lows. Post-merger synergies unlocking $1.2B in cost savings.', catalyst: 'Credit growth acceleration + NIM expansion on higher-for-longer rates', risk: 'LOW', score: 90, upsidePct: 0.25, fallbackPrice: 1680 },
-];
-
-const SIGNAL_SHORT_META: SignalMeta[] = [
-  { ticker: 'ZOMATO', name: 'Zomato Ltd', ticker2: 'PLTR', name2: 'Palantir Technologies', riskIndex: 'MEDIUM', aiReasoning: 'Velocity index spiked 3.4x over baseline. High order momentum coupled with near-term technical breakout vectors. Institutional accumulation detected in options chain.', confidence: 82, timeframe: '1-4 weeks', upsidePct: 0.12, fallbackPrices: [262.40, 43.10] },
-  { ticker: 'TATASTEEL', name: 'Tata Steel Ltd', ticker2: 'NVDA', name2: 'NVIDIA Corp', riskIndex: 'HIGH', aiReasoning: 'Options chain imbalances show deep near-the-money call positioning. Perfect setup for automated 5-day swing liquidity. Resistance breakthrough expected.', confidence: 76, timeframe: '1-2 weeks', upsidePct: 0.11, fallbackPrices: [148.20, 127.50] },
-  { ticker: 'HDFCBANK', name: 'HDFC Bank', ticker2: 'AAPL', name2: 'Apple Inc', riskIndex: 'LOW', aiReasoning: 'Fundamental support at 50-day EMA. RSI divergence signals reversal. Strong buy-side volume absorption in recent sessions.', confidence: 88, timeframe: '2-4 weeks', upsidePct: 0.10, fallbackPrices: [1685, 228.50] },
-];
-
-const SIGNAL_LONG_META: SignalMeta[] = [
-  { ticker: 'RELIANCE', name: 'Reliance Industries', ticker2: 'MSFT', name2: 'Microsoft Corp', riskIndex: 'LOW', aiReasoning: 'Severely undervalued relative to core AI ecosystem enterprise integration. Free cash flow generation yields bulletproof fundamental floor below current market pricing.', confidence: 94, timeframe: '6-18 months', upsidePct: 0.27, fallbackPrices: [2450, 422] },
-  { ticker: 'INFY', name: 'Infosys Ltd', ticker2: 'GOOGL', name2: 'Alphabet Inc', riskIndex: 'LOW', aiReasoning: 'Trading at 15% discount to historical intrinsic multi-year median P/E models. Expanding cloud computing backbones guarantee compounding multi-year expansion.', confidence: 90, timeframe: '12-24 months', upsidePct: 0.25, fallbackPrices: [1520, 174.50] },
-  { ticker: 'SBIN', name: 'SBI', ticker2: 'JPM', name2: 'JPMorgan Chase', riskIndex: 'MEDIUM', aiReasoning: 'Credit cycle turning favorable with NPAs at decade lows. Higher-for-longer rates support NIM expansion. Undervalued on book value basis with 16% ROE trajectory.', confidence: 85, timeframe: '9-15 months', upsidePct: 0.24, fallbackPrices: [834, 198] },
-];
-
-/* eslint-disable-next-line @typescript-eslint/no-explicit-any */
-function getSignalPrice(stocks: Record<string, any>, ticker: string, fallback: number): number {
-  return getPrice(stocks, ticker, fallback);
+function RegimeBadge({ regime }: { regime: string }) {
+  const colors: Record<string, string> = {
+    STRONG_TREND: 'bg-blue-500/20 text-blue-400 border-blue-500/30',
+    WEAK_TREND: 'bg-slate-500/20 text-slate-400 border-slate-500/30',
+    RANGING: 'bg-yellow-500/20 text-yellow-400 border-yellow-500/30',
+    HIGH_VOLATILITY: 'bg-red-500/20 text-red-400 border-red-500/30',
+    PANIC: 'bg-purple-500/20 text-purple-400 border-purple-500/30',
+    BREAKOUT: 'bg-emerald-500/20 text-emerald-400 border-emerald-500/30',
+  };
+  return (
+    <span className={`text-[7px] font-mono font-bold px-1 py-0.5 rounded border ${colors[regime] || ''}`}>
+      {regime.replace('_', ' ')}
+    </span>
+  );
 }
 
-const BIG_MOVERS_THRESHOLD = 1.5;
+function ConfidenceBar({ value, label, color }: { value: number; label: string; color?: string }) {
+  const barColor = color || (value > 70 ? '#22c55e' : value > 45 ? '#eab308' : '#ef4444');
+  return (
+    <div className="flex items-center gap-2 text-[8px] font-mono">
+      <span className="text-slate-500 w-12 shrink-0">{label}</span>
+      <div className="flex-1 bg-slate-800 rounded-full h-1.5">
+        <div className="h-1.5 rounded-full transition-all duration-500" style={{ width: `${Math.min(100, Math.max(0, value))}%`, background: barColor }} />
+      </div>
+      <span className="text-white font-bold w-7 text-right">{value.toFixed(0)}</span>
+    </div>
+  );
+}
+
+interface TrackPrediction {
+  id: string; ticker: string; direction: string;
+  targetPrice: number; targetDate: string; entryPrice: number;
+  createdAt: number; resolved?: boolean; correct?: boolean; actualPrice?: number;
+}
+
+function computeGemScore(ta: TAIndicators | null, sm: { accumulation: number; distribution: number } | null): number {
+  if (!ta) return 50;
+  let score = 50;
+  if (ta.rsi > 50 && ta.rsi < 70) score += 15;
+  if (ta.adx > 25) score += 20;
+  if (sm?.accumulation && sm.accumulation > 60) score += 20;
+  if (ta.bollinger.width < 8) score += 10;
+  if (ta.ema[20] && ta.ema[50] && ta.ema[20] > ta.ema[50]) score += 15;
+  if (ta.stochRsi < 80) score += 10;
+  if (sm?.distribution && sm.distribution > 60) score -= 15;
+  return Math.min(95, Math.max(10, score));
+}
+
+function computeSignalConfidence(ta: TAIndicators | null, baseConf: number): number {
+  if (!ta) return baseConf;
+  let adj = baseConf;
+  if (ta.adx > 30) adj += 8;
+  else if (ta.adx < 20) adj -= 10;
+  if (ta.rsi > 50 && ta.rsi < 70) adj += 6;
+  else if (ta.rsi > 75 || ta.rsi < 25) adj -= 10;
+  if (ta.macd.histogram > 0) adj += 6;
+  else adj -= 6;
+  if (ta.bollinger.width > 8) adj -= 8;
+  if (ta.supertrend.direction === 'up') adj += 5;
+  return Math.min(85, Math.max(15, adj));
+}
+
+const PREDICTION_INTERVAL = 60000;
 
 export default function AIAnalyticsHub({ marketMode }: { marketMode: 'INDIAN' | 'INTERNATIONAL' }) {
-  const { stocks, indices, isLive } = useMarketData();
-  const [activeModule, setActiveModule] = useState<'NEWS' | 'PREDICTIONS' | 'GEMS' | 'SIGNALS'>('NEWS');
+  const { stocks, indices, connectionStatus, getHistory, historyLoading } = useMarketData();
+  const isLive = connectionStatus !== 'disconnected';
+  const [activeModule, setActiveModule] = useState<'NEWS' | 'PREDICTIONS' | 'TRACK' | 'GEMS' | 'SIGNALS' | 'LEARNING'>('PREDICTIONS');
   const [horizonFilter, setHorizonFilter] = useState<'SHORT' | 'LONG'>('SHORT');
   const [newsFeed, setNewsFeed] = useState<NewsItem[]>([]);
+  const [predictions, setPredictions] = useState<(PredictionScore & { name: string; timeframe: string; probability: number })[]>([]);
+  const [hiddenGems, setHiddenGems] = useState<{ ticker: string; name: string; currentPrice: number; score: number; ta: TAIndicators | null; hasRealData: boolean }[]>([]);
+  const [backtestStats, setBacktestStats] = useState({ accuracy: 0, total: 0 });
+  const [taData, setTaData] = useState<Record<string, TAIndicators>>({});
+  const [dailyWeeklyMap, setDailyWeeklyMap] = useState<Record<string, DailyWeeklyPrediction>>({});
+  const [marketCondition, setMarketCondition] = useState<MarketCondition | null>(null);
+  const [signalPrices, setSignalPrices] = useState<({ ticker: string; name: string; ticker2: string; name2: string; riskIndex: 'LOW' | 'MEDIUM' | 'HIGH'; reasoning: string; confidence: number; timeframe: string; price: number })[]>([]);
+  const [selectedTicker, setSelectedTicker] = useState<string | null>(null);
+  const [lastUpdated, setLastUpdated] = useState('');
+  const [accuracyHistory, setAccuracyHistory] = useState<TrackPrediction[]>([]);
+  const [mlModels, setMlModels] = useState<Record<string, MLModel>>({});
   const usedNewsRef = useRef<Set<string>>(new Set());
+  const newsFeedRef = useRef(newsFeed);
+  const lastPredictTimeRef = useRef(0);
+  const lastRecordHashRef = useRef('');
 
+  useEffect(() => { newsFeedRef.current = newsFeed; }, [newsFeed]);
 
-  const predictions = useMemo((): Prediction[] => {
-    return PREDICTION_META.map(p => {
-      const realPrice = getPrice(stocks, p.ticker, p.fallbackPrice);
-      const entry = realPrice;
-      const isBullish = p.direction === 'BULLISH';
-      const target = isBullish
-        ? parseFloat((entry * (1 + p.upsidePct)).toFixed(2))
-        : parseFloat((entry * (1 + p.upsidePct)).toFixed(2));
-      const stopLoss = isBullish
-        ? parseFloat((entry * (1 - p.riskPct)).toFixed(2))
-        : parseFloat((entry * (1 + p.riskPct)).toFixed(2));
-      return { ...p, entry, target, stopLoss };
+  // Train ML models when history loads
+  useEffect(() => {
+    if (historyLoading) return;
+    const models: Record<string, MLModel> = {};
+    for (const p of PREDICTION_TICKERS) {
+      const hist = getHistory(p.ticker);
+      if (hist && hist.length >= 80) {
+        const model = ensureMLModel(p.ticker, hist);
+        if (model) models[p.ticker] = model;
+      }
+    }
+    for (const ticker of ALL_SCAN_TICKERS) {
+      if (models[ticker]) continue;
+      const hist = getHistory(ticker);
+      if (hist && hist.length >= 80) {
+        const model = ensureMLModel(ticker, hist);
+        if (model) models[ticker] = model;
+      }
+    }
+    if (Object.keys(models).length > 0) setMlModels(models);
+  }, [historyLoading, getHistory]);
+
+  // Compute predictions on throttle (every 60s) + marketMode/horizonFilter change
+  useEffect(() => {
+    const now = Date.now();
+    if (now - lastPredictTimeRef.current < PREDICTION_INTERVAL) return;
+    lastPredictTimeRef.current = now;
+
+    const newTaMap: Record<string, TAIndicators> = {};
+    const priceMap = stocks as Record<string, QuoteData>;
+
+    const newPredictions = PREDICTION_TICKERS.map(p => {
+      const hist = getHistory(p.ticker);
+      const current = priceMap[p.ticker];
+      if (!hist || hist.length < 50 || !current || current.price <= 0) {
+        return {
+          ticker: p.ticker, name: p.name, timeframe: p.timeframe,
+          direction: 'NEUTRAL' as const,
+          bullishProb: 50, bearishProb: 50,
+          confidence: 30, riskLevel: 'MEDIUM' as const,
+          trendStrength: 0, momentumScore: 0, volatilityRisk: 0,
+          reasoning: [historyLoading ? 'Loading historical data...' : 'Insufficient historical data — accumulating real OHLC data for analysis'],
+          regime: 'RANGING' as const, probability: 50,
+          targetPrice: 0, targetDate: '', entryPrice: 0,
+        };
+      }
+      const candles = buildCandleHistory(hist, current.price, current.volume, current.prevClose);
+      if (candles.length < 50) {
+        return {
+          ticker: p.ticker, name: p.name, timeframe: p.timeframe,
+          direction: 'NEUTRAL' as const,
+          bullishProb: 50, bearishProb: 50,
+          confidence: 30, riskLevel: 'MEDIUM' as const,
+          trendStrength: 0, momentumScore: 0, volatilityRisk: 0,
+          reasoning: ['Insufficient data — accumulating price history for analysis'],
+          regime: 'RANGING' as const, probability: 50,
+          targetPrice: 0, targetDate: '', entryPrice: 0,
+        };
+      }
+      const ta = calculateIndicators(candles);
+      if (!ta) {
+        return {
+          ticker: p.ticker, name: p.name, timeframe: p.timeframe,
+          direction: 'NEUTRAL' as const,
+          bullishProb: 50, bearishProb: 50,
+          confidence: 35, riskLevel: 'MEDIUM' as const,
+          trendStrength: 0, momentumScore: 0, volatilityRisk: 0,
+          reasoning: ['Awaiting sufficient price data for technical analysis'],
+          regime: 'RANGING' as const, probability: 50,
+          targetPrice: 0, targetDate: '', entryPrice: 0,
+        };
+      }
+      newTaMap[p.ticker] = ta;
+      const price = candles[candles.length - 1].close;
+      const pred = generateMLPrediction(p.ticker, price, ta, candles, p.timeframe, mlModels[p.ticker] || null);
+      // Apply adaptive confidence from AI learning
+      const adaptive = getAdaptiveConfidence(pred.confidence, pred.regime, Math.abs(pred.trendStrength));
+      const adjustedPred = { ...pred, confidence: adaptive.confidence };
+      if (adaptive.adjustments.length > 0) {
+        adjustedPred.reasoning = [
+          ...pred.reasoning,
+          `🧠 AI Learned: confidence adjusted by ${adaptive.adjustments.map(a => `${a.name} ${a.delta >= 0 ? '+' : ''}${a.delta}`).join(', ')}`,
+        ];
+      }
+      return { ...adjustedPred, name: p.name, timeframe: p.timeframe, probability: pred.bullishProb };
     });
-  }, [stocks]);
+    setPredictions(newPredictions);
 
-  const hiddenGems = useMemo((): HiddenGem[] => {
-    return GEM_META.map(g => {
-      const price = getPrice(stocks, g.ticker, g.fallbackPrice);
-      const target = parseFloat((price * (1 + g.upsidePct)).toFixed(2));
-      const upside = `+${(g.upsidePct * 100).toFixed(1)}%`;
-      return { ...g, currentPrice: price, targetPrice: target, upside };
-    });
-  }, [stocks]);
+    // Resolve pending predictions via central prediction store
+    try { resolvePending(priceMap as Record<string, { price: number }>); } catch { /* */ }
+    // Trigger AI learning on newly resolved predictions
+    try { runAILearningOnResolved(); } catch { /* */ }
+    // Sync accuracyHistory from prediction store resolved records
+    const stored = getResolvedPredictions();
+    if (stored.length > 0) {
+      setAccuracyHistory(stored.map(p => ({
+        id: p.id,
+        ticker: p.ticker,
+        direction: p.direction,
+        targetPrice: p.targetPrice,
+        targetDate: p.targetDate,
+        entryPrice: p.entryPrice,
+        createdAt: p.createdAt,
+        resolved: p.resolved,
+        correct: p.result === 'CORRECT',
+        actualPrice: p.actualPrice,
+      })));
+    } else {
+      setAccuracyHistory(prev => {
+        const newRecords = newPredictions
+          .filter(p => p.targetPrice > 0 && p.entryPrice > 0)
+          .map(p => ({
+            id: `${p.ticker}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            ticker: p.ticker, direction: p.direction,
+            targetPrice: p.targetPrice, targetDate: p.targetDate, entryPrice: p.entryPrice,
+            createdAt: Date.now(),
+          }));
+        return [...prev, ...newRecords].slice(-200);
+      });
+    }
 
-  const shortTermSignals = useMemo((): StockSignal[] => {
-    return SIGNAL_SHORT_META.map(s => {
-      const p1 = getSignalPrice(stocks, s.ticker, s.fallbackPrices[0]);
-      const p2 = getSignalPrice(stocks, s.ticker2, s.fallbackPrices[1]);
-      const currentPrice = parseFloat((marketMode === 'INDIAN' ? p1 : p2).toFixed(2));
-      const targetPrice = parseFloat((currentPrice * (1 + s.upsidePct)).toFixed(2));
-      const upside = `+${(s.upsidePct * 100).toFixed(1)}%`;
-      return {
-        ticker: `${s.ticker} / ${s.ticker2}`,
-        name: `${s.name} / ${s.name2}`,
-        market: marketMode,
-        currentPrice, targetPrice, upside,
-        riskIndex: s.riskIndex,
-        aiReasoning: s.aiReasoning,
-        confidence: s.confidence,
-        timeframe: s.timeframe,
-      };
-    });
-  }, [stocks, marketMode]);
+    // Build gems: scan ALL stocks, compute TA, score, rank, show top 6
+    const gemResults: { ticker: string; name: string; currentPrice: number; score: number; ta: TAIndicators | null; hasRealData: boolean }[] = [];
+    for (const ticker of ALL_SCAN_TICKERS) {
+      const price = getPrice(priceMap, ticker, 0);
+      if (price <= 0) continue;
+      const hist = getHistory(ticker);
+      const current = priceMap[ticker];
+      let ta: TAIndicators | null = null;
+      if (hist && hist.length >= 50 && current && current.price > 0) {
+        const candles = buildCandleHistory(hist, current.price, current.volume, current.prevClose);
+        ta = calculateIndicators(candles);
+      }
+      if (ta) newTaMap[ticker] = ta;
+      const sm = ta ? detectSmartMoney([], ta) : null;
+      const score = computeGemScore(ta, sm);
+      if (score >= 55) {
+        gemResults.push({
+          ticker, name: current?.name || ticker,
+          currentPrice: price, score, ta, hasRealData: price > 0,
+        });
+      }
+    }
+    setHiddenGems(gemResults.sort((a, b) => b.score - a.score).slice(0, 6));
 
-  const longTermSignals = useMemo((): StockSignal[] => {
-    return SIGNAL_LONG_META.map(s => {
-      const p1 = getSignalPrice(stocks, s.ticker, s.fallbackPrices[0]);
-      const p2 = getSignalPrice(stocks, s.ticker2, s.fallbackPrices[1]);
-      const currentPrice = parseFloat((marketMode === 'INDIAN' ? p1 : p2).toFixed(2));
-      const targetPrice = parseFloat((currentPrice * (1 + s.upsidePct)).toFixed(2));
-      const upside = `+${(s.upsidePct * 100).toFixed(1)}%`;
-      return {
-        ticker: `${s.ticker} / ${s.ticker2}`,
-        name: `${s.name} / ${s.name2}`,
-        market: marketMode,
-        currentPrice, targetPrice, upside,
-        riskIndex: s.riskIndex,
-        aiReasoning: s.aiReasoning,
-        confidence: s.confidence,
-        timeframe: s.timeframe,
-      };
-    });
-  }, [stocks, marketMode]);
+    // Dynamic signals: scan predictions and TA to find best setups
+    const dynamicSignals: { ticker: string; name: string; ticker2: string; name2: string; riskIndex: 'LOW' | 'MEDIUM' | 'HIGH'; reasoning: string; confidence: number; timeframe: string; price: number }[] = [];
+    for (const p of newPredictions) {
+      if (p.direction === 'NEUTRAL' || p.confidence < 40) continue;
+      const ta = newTaMap[p.ticker];
+      if (!ta) continue;
+      const riskIndex: 'LOW' | 'MEDIUM' | 'HIGH' = ta.bollinger.width > 8 ? 'HIGH' : ta.bollinger.width > 5 ? 'MEDIUM' : 'LOW';
+      const months = parseInt(p.timeframe) || 6;
+      const timeframe = months <= 3 ? '1-4 weeks' : months <= 6 ? '3-6 months' : '6-18 months';
+      const isNearSupport = ta.support > 0 && Math.abs(p.entryPrice - ta.support) / ta.support < 0.03;
+      const trendDesc = ta.adx > 30 ? 'strong trend' : ta.adx > 20 ? 'moderate trend' : 'building momentum';
+      const rsiNote = ta.rsi > 50 ? 'bullish RSI momentum' : 'RSI recovering from oversold';
+      const macdNote = ta.macd.histogram > 0 ? 'MACD positive' : 'MACD turning';
+      const reasoning = `${p.ticker} — ${p.direction} setup with ${trendDesc}. ${rsiNote}, ${macdNote}. ${isNearSupport ? 'Near key support level — favorable risk/reward. ' : ''}Confidence ${p.confidence}% from multi-factor TA analysis.`;
+      dynamicSignals.push({
+        ticker: p.ticker, name: p.name,
+        ticker2: p.ticker, name2: p.name,
+        riskIndex,
+        reasoning,
+        confidence: p.confidence,
+        timeframe,
+        price: p.entryPrice,
+      });
+    }
+    const sortedSignals = dynamicSignals.sort((a, b) => b.confidence - a.confidence);
+    setSignalPrices(sortedSignals.slice(0, 5));
 
+    setTaData(newTaMap);
+
+    const tm = computeTrustMetrics();
+    setBacktestStats({ accuracy: tm.trustScore, total: tm.totalPredictions });
+
+    // Compute daily + weekly outlook for each ticker with TA
+    const newDailyWeekly: Record<string, DailyWeeklyPrediction> = {};
+    for (const [ticker, ta] of Object.entries(newTaMap)) {
+      const price = priceMap[ticker]?.price;
+      if (price && price > 0) {
+        newDailyWeekly[ticker] = computeDailyWeeklyPrediction(ticker, price, ta);
+      }
+    }
+    setDailyWeeklyMap(newDailyWeekly);
+
+    // Assess overall market condition from all stocks with TA
+    const allWithTa = ALL_SCAN_TICKERS.filter(t => newTaMap[t]).map(t => ({ ta: newTaMap[t]! }));
+    setMarketCondition(assessMarketCondition(allWithTa));
+
+    setLastUpdated(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }));
+
+    // Record predictions to central trust store — hash-deduped
+    let recordHash = '';
+    const storeRecords: Parameters<typeof addPredictions>[0] = [];
+    for (const p of newPredictions) {
+      if (p.targetPrice <= 0 || p.entryPrice <= 0) continue;
+      const dw = newDailyWeekly[p.ticker];
+      const ta = newTaMap[p.ticker];
+      const isShort = parseInt(p.timeframe) <= 6;
+      storeRecords.push({
+        ticker: p.ticker, name: p.name, source: 'AI_QUANT',
+        predictionType: isShort ? ('WEEKLY' as const) : ('MONTHLY' as const),
+        direction: p.direction, bullishProb: p.bullishProb, bearishProb: p.bearishProb,
+        confidence: p.confidence, entryPrice: p.entryPrice, targetPrice: p.targetPrice,
+        expectedVolatility: p.volatilityRisk, marketCondition: marketCondition?.description || '',
+        regime: p.regime, sentimentScore: 50,
+        taSnapshot: ta ? {
+          rsi: ta.rsi, macd: ta.macd.line, adx: ta.adx,
+          bollingerWidth: ta.bollinger.width, atr: ta.atr,
+          stochRsi: ta.stochRsi, supertrendDirection: ta.supertrend.direction,
+        } : null,
+        reasoning: p.reasoning,
+        dailyDirection: dw?.daily.direction, dailyConfidence: dw?.daily.confidence,
+        weeklyDirection: dw?.weekly.direction, weeklyConfidence: dw?.weekly.confidence,
+        signalQuality: dw?.signalQuality,
+        targetDate: p.targetDate,
+        expiryDate: getExpiryDate(isShort ? 'WEEKLY' : 'MONTHLY'),
+      });
+    }
+    // Also record daily/weekly outlooks for tickers not in PREDICTION_TICKERS
+    for (const [ticker, dw] of Object.entries(newDailyWeekly)) {
+      if (storeRecords.some(r => r.ticker === ticker)) continue;
+      const price = priceMap[ticker]?.price;
+      if (!price || price <= 0) continue;
+      const ta = newTaMap[ticker];
+      storeRecords.push({
+        ticker, name: priceMap[ticker]?.name || ticker, source: 'AI_QUANT',
+        predictionType: 'DAILY',
+        direction: dw.daily.direction, bullishProb: dw.daily.direction === 'BULLISH' ? 65 : 35,
+        bearishProb: dw.daily.direction === 'BEARISH' ? 65 : 35,
+        confidence: dw.daily.confidence, entryPrice: price, targetPrice: dw.daily.targetPrice,
+        expectedVolatility: 30, marketCondition: marketCondition?.description || '',
+        regime: '', sentimentScore: 50,
+        taSnapshot: ta ? {
+          rsi: ta.rsi, macd: ta.macd.line, adx: ta.adx,
+          bollingerWidth: ta.bollinger.width, atr: ta.atr,
+          stochRsi: ta.stochRsi, supertrendDirection: ta.supertrend.direction,
+        } : null,
+        reasoning: dw.daily.reasoning,
+        dailyDirection: dw.daily.direction, dailyConfidence: dw.daily.confidence,
+        weeklyDirection: dw.weekly.direction, weeklyConfidence: dw.weekly.confidence,
+        signalQuality: dw.signalQuality,
+        targetDate: getDateKey(1),
+        expiryDate: getExpiryDate('DAILY'),
+      });
+    }
+    if (storeRecords.length > 0) {
+      for (const r of storeRecords) recordHash += `${r.ticker}|${r.predictionType}|${r.entryPrice.toFixed(2)}|${r.targetPrice.toFixed(2)},`;
+      if (recordHash !== lastRecordHashRef.current) {
+        lastRecordHashRef.current = recordHash;
+        addPredictions(storeRecords);
+      }
+    }
+  }, [stocks, marketMode, horizonFilter]);
+
+  // AI Learning: analyze resolved predictions on interval
+  useEffect(() => {
+    const doLearning = () => {
+      try { runAILearningOnResolved(); } catch { /* */ }
+    };
+    doLearning();
+    const timer = setInterval(doLearning, 120000); // every 2 min
+    return () => clearInterval(timer);
+  }, []);
+
+  // Generate dynamic news from real price movements
   const movers = useMemo(() => {
-    const list: { ticker: string; pct: number; price: number }[] = [];
+    const list: { ticker: string; pct: number; price: number; name: string }[] = [];
     for (const [ticker, s] of Object.entries(stocks)) {
-      if (s.changePercent && Math.abs(s.changePercent) >= BIG_MOVERS_THRESHOLD) {
-        list.push({ ticker, pct: s.changePercent, price: s.price });
+      if (s.changePercent && Math.abs(s.changePercent) >= 1.0) {
+        list.push({ ticker, pct: s.changePercent, price: s.price, name: s.name });
       }
     }
     return list.sort((a, b) => Math.abs(b.pct) - Math.abs(a.pct));
@@ -161,7 +405,6 @@ export default function AIAnalyticsHub({ marketMode }: { marketMode: 'INDIAN' | 
   const generateNewsHeadline = useMemo(() => {
     const templates: (() => string)[] = [];
 
-    // Index-based headlines
     for (const [sym, idx] of Object.entries(indices)) {
       const name = sym === '^NSEI' ? 'NIFTY' : sym === '^BSESN' ? 'SENSEX' : sym === '^GSPC' ? 'S&P 500' : 'NASDAQ';
       const pct = idx.changePercent || 0;
@@ -169,100 +412,64 @@ export default function AIAnalyticsHub({ marketMode }: { marketMode: 'INDIAN' | 
         templates.push(() => {
           const dir = pct >= 0 ? 'surges' : 'slides';
           const pts = Math.abs(idx.change || 0).toFixed(0);
-          return `${name} ${dir} ${pts} points to ${idx.price?.toFixed(0) || '...'} — ${pct >= 0 ? 'Broad-based rally' : 'Selling pressure'} ${dir === 'surges' ? 'led by financials and IT' : 'across sectors'}`;
+          return `${name} ${dir} ${pts}pts to ${idx.price?.toFixed(0)} — ${pct >= 0 ? 'Broad rally' : 'Selling pressure'} across sectors`;
         });
       }
     }
 
-    // Stock mover headlines
-    for (const m of movers.slice(0, 4)) {
-      templates.push(() => {
-        const dir = m.pct >= 0 ? 'surges' : 'drops';
-        const label = m.pct >= 0 ? 'Bullish momentum' : 'Bearish pressure';
-        return `${m.ticker} ${dir} ${Math.abs(m.pct).toFixed(1)}% to $${m.price?.toFixed(2) || '...'} — ${label} continues on heavy volume`;
-      });
+    for (const m of movers.slice(0, 6)) {
+      const ta = taData[m.ticker];
+      if (ta) {
+        templates.push(() => {
+          const dir = m.pct >= 0 ? 'surges' : 'drops';
+          const rsiContext = ta.rsi > 70 ? ' (overbought)' : ta.rsi < 30 ? ' (oversold)' : '';
+          const adxContext = ta.adx > 30 ? ' — trend strength confirming' : ' — momentum shift detected';
+          return `${m.ticker} ${dir} ${Math.abs(m.pct).toFixed(1)}% to $${m.price.toFixed(2)}${rsiContext}${adxContext}`;
+        });
+      } else {
+        templates.push(() => {
+          const dir = m.pct >= 0 ? 'surges' : 'drops';
+          return `${m.ticker} ${dir} ${Math.abs(m.pct).toFixed(1)}% to $${m.price.toFixed(2)} on heavy volume`;
+        });
+      }
     }
 
-    // Sector rotation headlines
-    if (movers.length >= 3) {
-      templates.push(() => {
-        const upMovers = movers.filter(m => m.pct > 0);
-        const downMovers = movers.filter(m => m.pct < 0);
-        if (upMovers.length > downMovers.length) {
-          return `Risk-on sentiment prevails — ${upMovers.length} stocks gaining >1.5% as market breadth improves sharply`;
-        }
-        return `Defensive rotation underway — ${downMovers.length} stocks declining >1.5% as volatility index edges higher`;
-      });
-    }
+    const regimes = new Set<string>();
+    for (const p of predictions) regimes.add(p.regime);
+    if (regimes.has('STRONG_TREND')) templates.push(() => 'Strong trend detected across multiple instruments — ADX readings above 35 indicating sustained directional moves');
+    if (regimes.has('HIGH_VOLATILITY')) templates.push(() => 'Volatility expansion alert — Bollinger Band widths widening, suggesting larger intraday ranges ahead');
+    if (regimes.has('BREAKOUT')) templates.push(() => 'Breakout conditions detected — multiple stocks exceeding Bollinger Band upper limits with volume confirmation');
 
-    // Generic market headlines using real data
-    const topGainer = movers.find(m => m.pct > 0);
-    const topLoser = movers.find(m => m.pct < 0);
-    if (topGainer) {
-      templates.push(() => `${topGainer.ticker} leads gainers with +${topGainer.pct.toFixed(1)}% surge — Analyst upgrades and strong volumes driving the move`);
-    }
-    if (topLoser) {
-      templates.push(() => `${topLoser.ticker} tops losers, down ${Math.abs(topLoser.pct).toFixed(1)}% — Profit booking after recent rally and sector headwinds`);
-    }
-
-    // Thematic headlines
-    const techTickers = ['NVDA', 'MSFT', 'GOOGL', 'AAPL', 'AMD', 'INFY', 'TCS', 'WIPRO'];
-    const techMovers = movers.filter(m => techTickers.includes(m.ticker));
-    if (techMovers.length >= 2) {
-      templates.push(() => {
-        const avg = techMovers.reduce((s, m) => s + m.pct, 0) / techMovers.length;
-        return `Tech stocks ${avg >= 0 ? 'rally' : 'decline'} as sector moves ${avg >= 0 ? `${avg.toFixed(1)}% higher` : `${Math.abs(avg).toFixed(1)}% lower`} — AI infrastructure spending optimism`;
-      });
-    }
-
-    const bankTickers = ['HDFCBANK', 'ICICIBANK', 'SBIN', 'KOTAKBANK', 'AXISBANK', 'JPM', 'BAC'];
-    const bankMovers = movers.filter(m => bankTickers.includes(m.ticker));
-    if (bankMovers.length >= 2) {
-      templates.push(() => {
-        const avg = bankMovers.reduce((s, m) => s + m.pct, 0) / bankMovers.length;
-        return `Banking stocks ${avg >= 0 ? 'gain' : 'dip'} ${avg >= 0 ? avg.toFixed(1) : Math.abs(avg).toFixed(1)}% — Credit growth and NIM outlook driving sentiment`;
-      });
-    }
-
-    // International market context
-    const sp = indices['^GSPC'];
-    const nsei = indices['^NSEI'];
-    if (sp && nsei) {
-      templates.push(() => {
-        const spDir = sp.changePercent >= 0 ? 'up' : 'down';
-        const inDir = nsei.changePercent >= 0 ? 'up' : 'down';
-        return `Global markets: S&P 500 ${spDir} ${Math.abs(sp.changePercent).toFixed(1)}%, NIFTY ${inDir} ${Math.abs(nsei.changePercent).toFixed(1)}% — Correlated moves on macro data`;
-      });
-    }
+    const upCount = movers.filter(m => m.pct > 0).length;
+    const downCount = movers.filter(m => m.pct < 0).length;
+    if (upCount > downCount * 1.5) templates.push(() => `Market breadth strongly positive — ${upCount} stocks advancing vs ${downCount} declining`);
+    if (downCount > upCount * 1.5) templates.push(() => `Market breadth negative — ${downCount} stocks declining vs ${upCount} advancing`);
 
     return templates;
-  }, [movers, indices]);
+  }, [movers, indices, predictions, taData]);
 
-  // Seed initial news from real data
+  // Seed news
   useEffect(() => {
     if (generateNewsHeadline.length === 0) return;
     const count = Math.min(5, generateNewsHeadline.length);
     const shuffled = [...generateNewsHeadline].sort(() => Math.random() - 0.5).slice(0, count);
-    const seedItems: NewsItem[] = shuffled.map((gen, i) => {
+    const seedItems: NewsItem[] = shuffled.map((gen, idx) => {
       const headline = gen();
       usedNewsRef.current.add(headline);
       return {
-        id: `seed-${i}-${Date.now()}`,
+        id: `seed-${idx}-${Date.now()}`,
         timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
         source: NEWS_SOURCES[Math.floor(Math.random() * NEWS_SOURCES.length)],
         region: Math.random() > 0.45 ? 'INDIAN' : 'INTERNATIONAL',
         headline,
-        sentiment: headline.includes('surges') || headline.includes('rally') || headline.includes('gains') ? 'BULLISH' : headline.includes('drops') || headline.includes('slides') || headline.includes('decline') ? 'BEARISH' : 'NEUTRAL',
+        sentiment: headline.includes('surges') || headline.includes('rally') || headline.includes('gains') || headline.includes('breakout') ? 'BULLISH' : headline.includes('drops') || headline.includes('slides') || headline.includes('decline') || headline.includes('selling') ? 'BEARISH' : 'NEUTRAL',
         impactScore: 65 + Math.floor(Math.random() * 30),
       };
     });
     setNewsFeed(seedItems);
   }, [generateNewsHeadline]);
 
-  // Push fresh news every 6s from real data
-  const newsFeedRef = useRef(newsFeed);
-  useEffect(() => { newsFeedRef.current = newsFeed; }, [newsFeed]);
-
+  // Cycle news
   useEffect(() => {
     if (generateNewsHeadline.length === 0) return;
     const timer = setInterval(() => {
@@ -271,108 +478,83 @@ export default function AIAnalyticsHub({ marketMode }: { marketMode: 'INDIAN' | 
       while (attempts < 20) {
         const gen = generateNewsHeadline[Math.floor(Math.random() * generateNewsHeadline.length)];
         const h = gen();
-        if (!usedNewsRef.current.has(h)) {
-          headline = h;
-          break;
-        }
+        if (!usedNewsRef.current.has(h)) { headline = h; break; }
         attempts++;
       }
       if (!headline) {
         usedNewsRef.current.clear();
         newsFeedRef.current.forEach(item => usedNewsRef.current.add(item.headline));
-        const gen = generateNewsHeadline[Math.floor(Math.random() * generateNewsHeadline.length)];
-        headline = gen();
+        headline = generateNewsHeadline[Math.floor(Math.random() * generateNewsHeadline.length)]();
       }
-
       usedNewsRef.current.add(headline);
-      const newItem: NewsItem = {
-        id: `news-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      setNewsFeed(prev => [{
+        id: `news-${Date.now()}`,
         timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
         source: NEWS_SOURCES[Math.floor(Math.random() * NEWS_SOURCES.length)],
         region: Math.random() > 0.45 ? 'INDIAN' : 'INTERNATIONAL',
         headline,
         sentiment: headline.includes('surges') || headline.includes('rally') || headline.includes('gains') || headline.includes('breakout') ? 'BULLISH' : headline.includes('drops') || headline.includes('slides') || headline.includes('decline') || headline.includes('selling') ? 'BEARISH' : 'NEUTRAL',
         impactScore: 65 + Math.floor(Math.random() * 30),
-      };
-
-      setNewsFeed(prev => [newItem, ...prev.slice(0, 14)]);
+      }, ...prev.slice(0, 14)]);
     }, 6000);
-
     return () => clearInterval(timer);
   }, [generateNewsHeadline]);
 
-  const activeSignals = horizonFilter === 'SHORT' ? shortTermSignals : longTermSignals;
-
   return (
     <div className="border border-slate-800 bg-slate-900/20 rounded-2xl p-5 backdrop-blur-sm shadow-xl space-y-5 hover:border-slate-700/60 transition-all duration-500">
+      {/* Header */}
       <div className="flex flex-wrap items-center justify-between border-b border-slate-800 pb-4 gap-3">
         <div className="flex items-center gap-3">
-          <div className={`h-2.5 w-2.5 rounded-full ${isLive ? 'bg-emerald-500 animate-pulse-glow' : 'bg-red-500'} `} />
+          <div className={`h-2.5 w-2.5 rounded-full ${connectionStatus === 'disconnected' ? 'bg-red-500' : 'bg-emerald-500 animate-pulse-glow'}`} />
           <h2 className="text-base font-bold text-white tracking-tight font-mono flex items-center gap-2">
-            CORE_AI_QUANT
-            <span className="text-[8px] font-mono text-emerald-500 bg-emerald-950/30 border border-emerald-900/40 px-1.5 py-0.5 rounded">v2.4</span>
-            {!isLive && <span className="text-[8px] text-red-400 font-mono bg-red-950/30 border border-red-900/40 px-1.5 py-0.5 rounded">OFFLINE</span>}
+            AI_QUANT_ENGINE
+            <span className="text-[8px] font-mono text-emerald-500 bg-emerald-950/30 border border-emerald-900/40 px-1.5 py-0.5 rounded">TA v3.0</span>
+            {backtestStats.total > 0 && (
+              <span className={`text-[8px] font-mono px-1.5 py-0.5 rounded border ${backtestStats.accuracy > 60 ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20' : 'bg-yellow-500/10 text-yellow-400 border-yellow-500/20'}`}>
+                {backtestStats.accuracy.toFixed(0)}% live
+              </span>
+            )}
+            {lastUpdated && <span className="text-[7px] text-slate-600 font-mono">↻ {lastUpdated}</span>}
           </h2>
         </div>
         <div className="flex bg-slate-950 p-1 border border-slate-800 rounded-xl gap-0.5 flex-wrap">
           {([
-            { key: 'NEWS', label: '📰 News Desk' },
-            { key: 'PREDICTIONS', label: '🔮 Future Predictions' },
-            { key: 'GEMS', label: '💎 Underrated Gems' },
-            { key: 'SIGNALS', label: '🎯 Buy Signals' },
+            { key: 'NEWS', label: '📰 News' },
+            { key: 'PREDICTIONS', label: '🔮 Predictions' },
+            { key: 'TRACK', label: '📊 Track Record' },
+            { key: 'GEMS', label: '💎 Gems' },
+            { key: 'SIGNALS', label: '🎯 Signals' },
+            { key: 'LEARNING', label: '🧠 Learning' },
           ] as const).map(tab => (
-            <button
-              key={tab.key}
-              onClick={() => setActiveModule(tab.key)}
-              className={`px-3 py-1.5 text-[10px] font-bold rounded-lg transition-all duration-200 ${
-                activeModule === tab.key
-                  ? 'bg-slate-800 text-emerald-400 border border-slate-700 font-mono shadow-lg'
-                  : 'text-slate-500 hover:text-slate-300 hover:bg-slate-800/30'
-              }`}
-            >
+            <button key={tab.key} onClick={() => setActiveModule(tab.key)}
+              className={`px-3 py-1.5 text-[10px] font-bold rounded-lg transition-all duration-200 ${activeModule === tab.key ? 'bg-slate-800 text-emerald-400 border border-slate-700 font-mono shadow-lg' : 'text-slate-500 hover:text-slate-300 hover:bg-slate-800/30'}`}>
               {tab.label}
             </button>
           ))}
         </div>
       </div>
 
-      {/* ========== MODULE 1: NEWS DESK ========== */}
+      {/* NEWS DESK */}
       {activeModule === 'NEWS' && (
-        <div className="space-y-3 animate-fade-in">
+        <div className="space-y-3">
           <div className="flex justify-between items-center px-1">
             <span className="text-[9px] uppercase font-bold text-slate-500 tracking-widest font-mono">
-              📡 Live Streaming — {isLive ? 'Real Market Headlines' : 'Cached Updates'}
+              📡 AI Market Feed — AI-Generated News Analysis
             </span>
-            <div className="flex items-center gap-2">
-              <span className="text-[9px] text-slate-600 font-mono">{newsFeed.length} stories</span>
-              <span className={`flex items-center gap-1.5 text-[9px] font-mono px-2 py-0.5 border rounded-full ${
-                isLive ? 'text-emerald-400 bg-emerald-950/30 border-emerald-900/50' : 'text-red-400 bg-red-950/30 border-red-900/50'
-              }`}>
-                <span className={`h-1.5 w-1.5 rounded-full ${isLive ? 'bg-emerald-500 animate-pulse' : 'bg-red-500'}`} />
-                {isLive ? 'REALTIME' : 'CACHED'}
-              </span>
-            </div>
+            <span className={`flex items-center gap-1.5 text-[9px] font-mono px-2 py-0.5 border rounded-full ${connectionStatus === 'disconnected' ? 'text-red-400 bg-red-950/30 border-red-900/50' : 'text-emerald-400 bg-emerald-950/30 border-emerald-900/50'}`}>
+              <span className={`h-1.5 w-1.5 rounded-full ${connectionStatus === 'disconnected' ? 'bg-red-500' : 'bg-emerald-500 animate-pulse'}`} />
+              {connectionStatus === 'disconnected' ? 'OFFLINE' : 'LIVE'}{connectionStatus === 'drifting' ? ' ~' : ''}
+            </span>
           </div>
-
           <div className="space-y-2 max-h-[420px] overflow-y-auto pr-1 custom-scrollbar">
             {newsFeed.map((item) => (
-              <div
-                key={item.id}
-                className="p-3.5 border border-slate-800/80 bg-slate-950/40 rounded-xl transition-all duration-300 hover:bg-slate-950/70 hover:border-slate-700/60 flex flex-col md:flex-row md:items-center justify-between gap-3"
-              >
+              <div key={item.id} className="p-3.5 border border-slate-800/80 bg-slate-950/40 rounded-xl transition-all duration-300 hover:bg-slate-950/70 hover:border-slate-700/60 flex flex-col md:flex-row md:items-center justify-between gap-3">
                 <div className="space-y-1 flex-1 min-w-0">
                   <div className="flex items-center gap-1.5 flex-wrap">
                     <span className="text-[9px] font-mono text-slate-500 bg-slate-900 border border-slate-800 px-1.5 py-0.5 rounded">{item.timestamp}</span>
-                    <span className={`text-[9px] font-bold font-mono px-1.5 py-0.5 rounded-full ${
-                      item.region === 'INDIAN'
-                        ? 'bg-orange-500/10 text-orange-400 border border-orange-500/20'
-                        : 'bg-blue-500/10 text-blue-400 border border-blue-500/20'
-                    }`}>{item.region}</span>
+                    <span className={`text-[9px] font-bold font-mono px-1.5 py-0.5 rounded-full ${item.region === 'INDIAN' ? 'bg-orange-500/10 text-orange-400 border border-orange-500/20' : 'bg-blue-500/10 text-blue-400 border border-blue-500/20'}`}>{item.region}</span>
                     <span className="text-[9px] font-semibold text-slate-500 font-mono">{item.source}</span>
-                    <span className={`text-[8px] font-mono font-bold px-1.5 py-0.5 rounded ${
-                      item.sentiment === 'BULLISH' ? 'bg-emerald-500/10 text-emerald-400' :
-                      item.sentiment === 'BEARISH' ? 'bg-red-500/10 text-red-400' : 'bg-slate-500/10 text-slate-400'
-                    }`}>{item.sentiment}</span>
+                    <span className={`text-[8px] font-mono font-bold px-1.5 py-0.5 rounded ${item.sentiment === 'BULLISH' ? 'bg-emerald-500/10 text-emerald-400' : item.sentiment === 'BEARISH' ? 'bg-red-500/10 text-red-400' : 'bg-slate-500/10 text-slate-400'}`}>{item.sentiment}</span>
                   </div>
                   <p className="text-xs font-medium text-slate-200 leading-relaxed">{item.headline}</p>
                 </div>
@@ -381,9 +563,7 @@ export default function AIAnalyticsHub({ marketMode }: { marketMode: 'INDIAN' | 
                     <div className="text-[8px] font-mono uppercase text-slate-600 font-bold">Impact</div>
                     <div className="text-xs font-mono font-bold text-white">{Math.min(100, Math.max(0, item.impactScore))}/100</div>
                     <div className="w-full bg-slate-800 rounded-full h-1 mt-0.5">
-                      <div className={`h-1 rounded-full transition-all duration-700 ${
-                        item.impactScore > 75 ? 'bg-emerald-500' : item.impactScore > 50 ? 'bg-yellow-500' : 'bg-slate-500'
-                      }`} style={{ width: `${item.impactScore}%` }} />
+                      <div className={`h-1 rounded-full transition-all duration-700 ${item.impactScore > 75 ? 'bg-emerald-500' : item.impactScore > 50 ? 'bg-yellow-500' : 'bg-slate-500'}`} style={{ width: `${item.impactScore}%` }} />
                     </div>
                   </div>
                 </div>
@@ -393,82 +573,503 @@ export default function AIAnalyticsHub({ marketMode }: { marketMode: 'INDIAN' | 
         </div>
       )}
 
-      {/* ========== MODULE 2: FUTURE PREDICTIONS ========== */}
+      {/* PREDICTIONS */}
       {activeModule === 'PREDICTIONS' && (
-        <div className="space-y-4 animate-fade-in">
+        <div className="space-y-4">
           <div className="flex justify-between items-center">
             <span className="text-[9px] uppercase font-bold text-slate-500 tracking-widest font-mono">
-              🔮 AI Forward-Looking Probability Matrix — {isLive ? 'Real Entry Prices' : 'Cached Prices'}
+              🔮 Multi-Factor AI Predictions — Real TA
             </span>
+            {marketCondition && (
+              <span className={`text-[7px] font-mono font-bold px-2 py-0.5 rounded-full border ${
+                marketCondition.regime === 'STRONG_BULLISH' || marketCondition.regime === 'BULLISH' ? 'bg-emerald-500/15 text-emerald-400 border-emerald-900/40' :
+                marketCondition.regime === 'STRONG_BEARISH' || marketCondition.regime === 'BEARISH' ? 'bg-red-500/15 text-red-400 border-red-900/40' :
+                marketCondition.regime === 'HIGH_VOLATILITY' ? 'bg-purple-500/15 text-purple-400 border-purple-900/40' :
+                'bg-slate-500/15 text-slate-400 border-slate-700'
+              }`}>
+                Market: {marketCondition.regime.replace('_', ' ')} · {marketCondition.trendQuality} trend
+              </span>
+            )}
             <div className="flex bg-slate-950/60 p-0.5 border border-slate-800 rounded-lg">
-              <button onClick={() => setHorizonFilter('SHORT')} className={`px-3 py-1 text-[9px] font-bold rounded-lg transition-all ${horizonFilter === 'SHORT' ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30' : 'text-slate-500 hover:text-white'}`}>⚡ Short (1-3mo)</button>
-              <button onClick={() => setHorizonFilter('LONG')} className={`px-3 py-1 text-[9px] font-bold rounded-lg transition-all ${horizonFilter === 'LONG' ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30' : 'text-slate-500 hover:text-white'}`}>🏛️ Long (6-24mo)</button>
+              <button onClick={() => setHorizonFilter('SHORT')} className={`px-3 py-1 text-[9px] font-bold rounded-lg transition-all ${horizonFilter === 'SHORT' ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30' : 'text-slate-500 hover:text-white'}`}>⚡ Short</button>
+              <button onClick={() => setHorizonFilter('LONG')} className={`px-3 py-1 text-[9px] font-bold rounded-lg transition-all ${horizonFilter === 'LONG' ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30' : 'text-slate-500 hover:text-white'}`}>🏛️ Long</button>
             </div>
           </div>
 
           <div className="grid grid-cols-1 gap-3">
-            {(horizonFilter === 'SHORT' ? predictions.filter(p => p.timeframe.includes('month') && parseInt(p.timeframe) <= 6) : predictions.filter(p => p.timeframe.includes('month') && parseInt(p.timeframe) > 6)).slice(0, 6).map((pred, i) => {
-              const pctToTarget = ((pred.target - pred.entry) / pred.entry * 100);
-              const pctToStop = ((pred.stopLoss - pred.entry) / pred.entry * 100);
+            {predictions
+              .filter(p => horizonFilter === 'SHORT' ? parseInt(p.timeframe) <= 6 : parseInt(p.timeframe) > 6)
+              .slice(0, 6).map((pred, i) => {
+              const ta = taData[pred.ticker];
+              const sm = ta ? detectSmartMoney([], ta) : null;
               return (
-              <div key={i} className={`p-4 rounded-xl border transition-all duration-300 hover:shadow-lg hover:scale-[1.01] ${
-                pred.direction === 'BULLISH' ? 'border-emerald-900/40 bg-emerald-950/10 hover:border-emerald-700/60' : 'border-red-900/40 bg-red-950/10 hover:border-red-700/60'
-              }`}>
+              <div key={i} className={`p-4 rounded-xl border transition-all duration-300 hover:shadow-lg cursor-pointer ${pred.direction === 'BULLISH' ? 'border-emerald-900/40 bg-emerald-950/10 hover:border-emerald-700/60' : pred.direction === 'BEARISH' ? 'border-red-900/40 bg-red-950/10 hover:border-red-700/60' : 'border-slate-700/40 bg-slate-950/20 hover:border-slate-600/60'}`}
+                onClick={() => setSelectedTicker(selectedTicker === pred.ticker ? null : pred.ticker)}>
                 <div className="flex items-start justify-between flex-wrap gap-2 mb-3">
+                  <div className="flex items-center gap-2">
+                    <span className="text-sm font-bold font-mono text-white">{pred.ticker}</span>
+                    <span className={`text-[8px] font-bold px-1.5 py-0.5 rounded-full ${pred.direction === 'BULLISH' ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30' : pred.direction === 'BEARISH' ? 'bg-red-500/20 text-red-400 border border-red-500/30' : 'bg-slate-500/20 text-slate-400 border border-slate-500/30'}`}>
+                      {pred.direction === 'BULLISH' ? '📈 BULLISH' : pred.direction === 'BEARISH' ? '📉 BEARISH' : '⚖️ NEUTRAL'}
+                    </span>
+                    {stocks[pred.ticker]?.price > 0 && <span className="text-[7px] text-emerald-500 font-mono bg-emerald-950/30 px-1 rounded border border-emerald-900/50">REAL</span>}
+                    <RegimeBadge regime={pred.regime} />
+                    <span className="text-[8px] text-slate-500 font-mono">{pred.timeframe}</span>
+                  </div>
+                </div>
+
+                {/* Probability bars */}
+                <div className="grid grid-cols-2 gap-3 mb-3">
                   <div>
-                    <div className="flex items-center gap-2">
-                      <span className="text-sm font-bold font-mono text-white">{pred.ticker}</span>
-                      <span className={`text-[8px] font-bold px-1.5 py-0.5 rounded-full ${
-                        pred.direction === 'BULLISH' ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30' : 'bg-red-500/20 text-red-400 border border-red-500/30'
-                      }`}>{pred.direction === 'BULLISH' ? '📈 BULLISH' : '📉 BEARISH'}</span>
-                      <span className="text-[8px] text-slate-500 font-mono">{pred.timeframe}</span>
-                      {stocks[pred.ticker]?.price && <span className="text-[8px] text-emerald-500 font-mono bg-emerald-950/30 px-1 rounded border border-emerald-900/50">REAL</span>}
+                    <div className="flex items-center justify-between text-[8px] mb-1">
+                      <span className="text-emerald-400 font-mono">Bullish {pred.bullishProb.toFixed(0)}%</span>
+                      <span className="text-red-400 font-mono">Bearish {pred.bearishProb.toFixed(0)}%</span>
                     </div>
-                    <div className="text-[10px] text-slate-400 mt-0.5">{pred.name}</div>
+                    <div className="w-full bg-slate-800 rounded-full h-2 flex overflow-hidden">
+                      <div className="h-full rounded-l-full bg-emerald-500 transition-all duration-500" style={{ width: `${pred.bullishProb}%` }} />
+                      <div className="h-full rounded-r-full bg-red-500 transition-all duration-500" style={{ width: `${pred.bearishProb}%` }} />
+                    </div>
+                  </div>
+                  <div className="text-right">
+                    <ConfidenceBar value={pred.confidence} label="Confidence" />
+                    <ConfidenceBar value={pred.trendStrength} label="Trend" color="#3b82f6" />
                   </div>
                 </div>
 
-                <div className="grid grid-cols-3 gap-3 mb-3">
-                  <div className="bg-slate-950/60 rounded-lg p-2 text-center">
-                    <div className="text-[7px] text-slate-500 uppercase font-mono">Entry</div>
-                    <div className="text-xs font-mono font-bold text-white">${pred.entry.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div>
-                  </div>
-                  <div className="bg-slate-950/60 rounded-lg p-2 text-center">
-                    <div className="text-[7px] text-slate-500 uppercase font-mono">Target {pctToTarget >= 0 ? `+${pctToTarget.toFixed(1)}%` : `${pctToTarget.toFixed(1)}%`}</div>
-                    <div className={`text-xs font-mono font-bold ${pred.direction === 'BULLISH' ? 'text-emerald-400' : 'text-red-400'}`}>${pred.target.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div>
-                  </div>
-                  <div className="bg-slate-950/60 rounded-lg p-2 text-center">
-                    <div className="text-[7px] text-slate-500 uppercase font-mono">Stop Loss {Math.abs(pctToStop).toFixed(1)}%</div>
-                    <div className={`text-xs font-mono font-bold ${pred.direction === 'BULLISH' ? 'text-red-400' : 'text-emerald-400'}`}>${pred.stopLoss.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div>
-                  </div>
-                </div>
+                {/* Expected % change — prominent */}
+                {pred.targetPrice > 0 && pred.entryPrice > 0 && (() => {
+                  const pctChange = ((pred.targetPrice - pred.entryPrice) / pred.entryPrice * 100);
+                  const dir = pctChange >= 0 ? '▲' : '▼';
+                  const color = pctChange > 0 ? 'text-emerald-400' : pctChange < 0 ? 'text-red-400' : 'text-slate-300';
+                  return (
+                    <div className="flex items-center justify-between bg-slate-950/30 rounded-lg p-2.5 mb-2 border border-slate-800/50">
+                      <div className="flex items-center gap-3">
+                        <span className={`text-xl font-bold font-mono ${color}`}>{dir} {Math.abs(pctChange).toFixed(1)}%</span>
+                        <div className="text-[9px] font-mono leading-tight">
+                          <div className="text-slate-500">Target <span className={color}>${pred.targetPrice.toFixed(2)}</span></div>
+                          <div className="text-slate-600">by {pred.targetDate}</div>
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <div className="text-right text-[8px] font-mono">
+                          <div className="text-slate-500">Entry</div>
+                          <div className="text-white font-bold">${pred.entryPrice.toFixed(2)}</div>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })()}
 
-                <div className="bg-slate-950/40 rounded-lg p-3 mb-3">
+                {/* Signal strength bar */}
+                {pred.targetPrice > 0 && (() => {
+                  const signalScore = (pred.confidence * 0.5 + pred.trendStrength * 0.3 + Math.abs(pred.bullishProb - 50) * 0.2);
+                  const clamped = Math.min(100, Math.max(0, signalScore));
+                  return (
+                    <div className="flex items-center gap-2 text-[8px] font-mono mb-2 px-1">
+                      <span className="text-slate-500 w-10 shrink-0">Signal</span>
+                      <div className="flex-1 bg-slate-800 rounded-full h-1.5">
+                        <div className="h-1.5 rounded-full transition-all duration-500" style={{
+                          width: `${clamped}%`,
+                          background: clamped > 70 ? '#22c55e' : clamped > 45 ? '#eab308' : '#ef4444',
+                        }} />
+                      </div>
+                      <span className={`font-bold w-7 text-right ${clamped > 70 ? 'text-emerald-400' : clamped > 45 ? 'text-yellow-400' : 'text-red-400'}`}>{clamped.toFixed(0)}</span>
+                    </div>
+                  );
+                })()}
+
+                {/* Daily + Weekly outlook badges */}
+                {ta && dailyWeeklyMap[pred.ticker] && (() => {
+                  const dw = dailyWeeklyMap[pred.ticker];
+                  return (
+                    <div className="flex items-center gap-2 mb-2 px-1 flex-wrap">
+                      <span className={`text-[7px] font-mono font-bold px-1.5 py-0.5 rounded-full border ${
+                        dw.daily.direction === 'BULLISH' ? 'bg-emerald-500/20 text-emerald-400 border-emerald-900/40' :
+                        dw.daily.direction === 'BEARISH' ? 'bg-red-500/20 text-red-400 border-red-900/40' :
+                        'bg-slate-500/20 text-slate-400 border-slate-700'
+                      }`}>
+                        Daily {dw.daily.direction === 'BULLISH' ? '▲' : dw.daily.direction === 'BEARISH' ? '▼' : '◆'} {dw.daily.confidence}%
+                      </span>
+                      <span className={`text-[7px] font-mono font-bold px-1.5 py-0.5 rounded-full border ${
+                        dw.weekly.direction === 'BULLISH' ? 'bg-blue-500/20 text-blue-400 border-blue-900/40' :
+                        dw.weekly.direction === 'BEARISH' ? 'bg-orange-500/20 text-orange-400 border-orange-900/40' :
+                        'bg-slate-500/20 text-slate-400 border-slate-700'
+                      }`}>
+                        Weekly {dw.weekly.direction === 'BULLISH' ? '▲' : dw.weekly.direction === 'BEARISH' ? '▼' : '◆'} {dw.weekly.confidence}%
+                      </span>
+                      <span className={`text-[7px] font-mono font-bold px-1.5 py-0.5 rounded-full border ${
+                        dw.signalQuality === 'EXCELLENT' ? 'bg-emerald-500/20 text-emerald-400 border-emerald-900/40' :
+                        dw.signalQuality === 'GOOD' ? 'bg-blue-500/20 text-blue-400 border-blue-900/40' :
+                        dw.signalQuality === 'FAIR' ? 'bg-yellow-500/20 text-yellow-400 border-yellow-900/40' :
+                        'bg-slate-500/20 text-slate-400 border-slate-700'
+                      }`}>
+                        {dw.signalQuality === 'EXCELLENT' ? '🟢' : dw.signalQuality === 'GOOD' ? '🔵' : dw.signalQuality === 'FAIR' ? '🟡' : '⚪'} {dw.signalQuality}
+                      </span>
+                      {dw.recommendation !== 'HOLD' && (
+                        <span className={`text-[7px] font-mono font-bold px-1.5 py-0.5 rounded border ${
+                          dw.recommendation === 'STRONG_BUY' ? 'bg-emerald-500/25 text-emerald-300 border-emerald-500/50' :
+                          dw.recommendation === 'BUY' ? 'bg-emerald-500/15 text-emerald-400 border-emerald-900/40' :
+                          dw.recommendation === 'AVOID' ? 'bg-red-500/15 text-red-400 border-red-900/40' :
+                          'bg-red-500/25 text-red-300 border-red-500/50'
+                        }`}>
+                          {dw.recommendation === 'STRONG_BUY' ? '⚡' : dw.recommendation === 'BUY' ? '📈' : dw.recommendation === 'AVOID' ? '⚠️' : '🚫'} {dw.recommendation.replace('_', ' ')}
+                        </span>
+                      )}
+                    </div>
+                  );
+                })()}
+
+                {/* Factor badges */}
+                {ta && (() => {
+                  const factors: { label: string; active: boolean; bull: boolean }[] = [
+                    { label: 'RSI', active: ta.rsi > 50, bull: ta.rsi > 50 },
+                    { label: 'MACD', active: ta.macd.histogram > 0, bull: ta.macd.histogram > 0 },
+                    { label: 'ADX', active: ta.adx > 25, bull: ta.supertrend.direction === 'up' },
+                    { label: 'Vol', active: ta.bollinger.width > 4, bull: false },
+                    { label: 'EMA', active: true, bull: pred.direction === 'BULLISH' },
+                  ];
+                  return (
+                    <div className="flex items-center gap-1.5 mb-2 px-1 flex-wrap">
+                      <span className="text-[7px] text-slate-600 font-mono uppercase mr-0.5">Factors:</span>
+                      {factors.map(f => (
+                        <span key={f.label} className={`text-[7px] font-mono font-bold px-1 py-0.5 rounded border ${
+                          f.active
+                            ? f.bull ? 'bg-emerald-500/15 text-emerald-400 border-emerald-900/40' : 'bg-red-500/15 text-red-400 border-red-900/40'
+                            : 'bg-slate-800/30 text-slate-600 border-slate-800'
+                        }`}>
+                          {f.label}{f.active ? f.bull ? '▲' : '▼' : '–'}
+                        </span>
+                      ))}
+                      <span className={`text-[7px] font-mono font-bold px-1 py-0.5 rounded border ${
+                        sm?.accumulation && sm.accumulation > 55
+                          ? 'bg-purple-500/15 text-purple-400 border-purple-900/40'
+                          : sm?.distribution && sm.distribution > 55
+                          ? 'bg-orange-500/15 text-orange-400 border-orange-900/40'
+                          : 'bg-slate-800/30 text-slate-600 border-slate-800'
+                      }`}>
+                        {sm?.accumulation && sm.accumulation > 55 ? 'Smart$▲' : sm?.distribution && sm.distribution > 55 ? 'Smart$▼' : 'Smart$–'}
+                      </span>
+                    </div>
+                  );
+                })()}
+
+                {/* Reasoning */}
+                <div className="bg-slate-950/40 rounded-lg p-3">
                   <p className="text-[10px] text-slate-300 leading-relaxed">
-                    <span className="text-emerald-400 font-bold font-mono text-[8px] block uppercase mb-1">🧠 AI Reasoning:</span>
-                    {pred.reasoning}
+                    <span className="text-emerald-400 font-bold font-mono text-[8px] block uppercase mb-1">🧠 Multi-Factor Analysis:</span>
+                    {pred.reasoning.slice(0, 3).join(' · ')}
                   </p>
                 </div>
 
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <div className="flex items-center justify-between text-[9px] mb-1">
-                      <span className="text-slate-500 font-mono">Probability</span>
-                      <span className="font-mono font-bold text-white">{pred.probability}%</span>
+                {/* TA Detail panel (expanded) */}
+                {selectedTicker === pred.ticker && ta && (
+                  <div className="mt-3 p-3 bg-slate-950/60 rounded-lg border border-slate-700/50 space-y-2">
+                    <div className="text-[8px] font-bold text-emerald-400 font-mono uppercase mb-2">📊 Technical Analysis Detail</div>
+                    <div className="grid grid-cols-3 gap-2 text-[8px] font-mono">
+                      <div className="bg-slate-950 rounded p-2"><span className="text-slate-500">RSI </span><span className="text-white">{ta.rsi.toFixed(1)}</span></div>
+                      <div className="bg-slate-950 rounded p-2"><span className="text-slate-500">MACD </span><span className="text-white">{ta.macd.line.toFixed(2)}</span></div>
+                      <div className="bg-slate-950 rounded p-2"><span className="text-slate-500">ADX </span><span className="text-white">{ta.adx.toFixed(1)}</span></div>
+                      <div className="bg-slate-950 rounded p-2"><span className="text-slate-500">BB Width </span><span className="text-white">{ta.bollinger.width.toFixed(1)}%</span></div>
+                      <div className="bg-slate-950 rounded p-2"><span className="text-slate-500">ATR </span><span className="text-white">{ta.atr.toFixed(2)}</span></div>
+                      <div className="bg-slate-950 rounded p-2"><span className="text-slate-500">StochRSI </span><span className="text-white">{ta.stochRsi.toFixed(1)}</span></div>
                     </div>
-                    <div className="w-full bg-slate-800 rounded-full h-1.5">
-                      <div className="h-1.5 rounded-full bg-gradient-to-r from-emerald-500 to-emerald-400" style={{ width: `${pred.probability}%` }} />
+                    <div className="flex items-center gap-2 mt-2 text-[8px] font-mono">
+                      <span className="text-slate-500">Support: </span><span className="text-emerald-400 font-bold">${ta.support.toFixed(2)}</span>
+                      <span className="text-slate-500 ml-2">Resistance: </span><span className="text-red-400 font-bold">${ta.resistance.toFixed(2)}</span>
+                      <span className="text-slate-500 ml-2">VWAP: </span><span className="text-white">${ta.vwap.toFixed(2)}</span>
+                    </div>
+                    {sm && (
+                      <div className="mt-1 text-[8px] font-mono">
+                        <span className="text-slate-500">Smart Money: </span>
+                        <span className={sm.accumulation > 60 ? 'text-emerald-400' : sm.distribution > 60 ? 'text-red-400' : 'text-slate-400'}>
+                          {sm.institutionalActivity}
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            )})}
+          </div>
+        </div>
+      )}
+
+      {/* TRACK RECORD */}
+      {activeModule === 'TRACK' && (
+        <div className="space-y-4">
+          <div className="flex justify-between items-center px-1">
+            <span className="text-[9px] uppercase font-bold text-slate-500 tracking-widest font-mono">📊 AI Track Record — Historical Validation</span>
+            {lastUpdated && <span className="text-[7px] text-slate-600 font-mono">Updated {lastUpdated}</span>}
+          </div>
+
+          {/* Market condition overview */}
+          {marketCondition && (
+            <div className="grid grid-cols-4 gap-2 text-[8px] font-mono">
+              <div className="bg-slate-950/50 rounded-lg p-3 border border-slate-800/50 text-center">
+                <span className="text-slate-500 block mb-0.5">Market Regime</span>
+                <span className={`font-bold ${
+                  marketCondition.regime === 'STRONG_BULLISH' || marketCondition.regime === 'BULLISH' ? 'text-emerald-400' :
+                  marketCondition.regime === 'STRONG_BEARISH' || marketCondition.regime === 'BEARISH' ? 'text-red-400' :
+                  marketCondition.regime === 'HIGH_VOLATILITY' ? 'text-purple-400' : 'text-yellow-400'
+                }`}>{marketCondition.regime.replace('_', ' ')}</span>
+              </div>
+              <div className="bg-slate-950/50 rounded-lg p-3 border border-slate-800/50 text-center">
+                <span className="text-slate-500 block mb-0.5">Volatility</span>
+                <span className={`font-bold ${marketCondition.volatility === 'HIGH' ? 'text-red-400' : marketCondition.volatility === 'MEDIUM' ? 'text-yellow-400' : 'text-emerald-400'}`}>{marketCondition.volatility}</span>
+              </div>
+              <div className="bg-slate-950/50 rounded-lg p-3 border border-slate-800/50 text-center">
+                <span className="text-slate-500 block mb-0.5">Momentum</span>
+                <span className="font-bold text-white">{marketCondition.momentum}</span>
+              </div>
+              <div className="bg-slate-950/50 rounded-lg p-3 border border-slate-800/50 text-center">
+                <span className="text-slate-500 block mb-0.5">Trend Quality</span>
+                <span className={`font-bold ${marketCondition.trendQuality === 'EXCELLENT' ? 'text-emerald-400' : marketCondition.trendQuality === 'GOOD' ? 'text-blue-400' : marketCondition.trendQuality === 'FAIR' ? 'text-yellow-400' : 'text-red-400'}`}>{marketCondition.trendQuality}</span>
+              </div>
+            </div>
+          )}
+
+          {/* Accuracy summary */}
+          <div className="grid grid-cols-4 gap-3 text-[8px] font-mono">
+            <div className="bg-slate-950/50 rounded-xl p-4 border border-slate-800/50 text-center">
+              <div className="text-slate-500 uppercase mb-1">Total Pred.</div>
+              <div className="text-lg font-bold text-white">{accuracyHistory.length}</div>
+            </div>
+            <div className="bg-slate-950/50 rounded-xl p-4 border border-slate-800/50 text-center">
+              <div className="text-slate-500 uppercase mb-1">Resolved</div>
+              <div className="text-lg font-bold text-white">{accuracyHistory.filter(r => r.resolved).length}</div>
+            </div>
+            <div className="bg-slate-950/50 rounded-xl p-4 border border-slate-800/50 text-center">
+              <div className="text-slate-500 uppercase mb-1">Correct</div>
+              <div className={`text-lg font-bold ${(() => {
+                const res = accuracyHistory.filter(r => r.resolved);
+                const corr = res.filter(r => r.correct).length;
+                const rate = res.length ? (corr / res.length * 100) : 0;
+                return rate > 60 ? 'text-emerald-400' : rate > 40 ? 'text-yellow-400' : 'text-red-400';
+              })()}`}>{accuracyHistory.filter(r => r.correct).length}</div>
+            </div>
+            <div className="bg-slate-950/50 rounded-xl p-4 border border-slate-800/50 text-center">
+              <div className="text-slate-500 uppercase mb-1">Win Rate</div>
+              <div className={`text-lg font-bold ${(() => {
+                const res = accuracyHistory.filter(r => r.resolved);
+                const corr = res.filter(r => r.correct).length;
+                const rate = res.length ? (corr / res.length * 100) : 0;
+                return rate > 60 ? 'text-emerald-400' : rate > 40 ? 'text-yellow-400' : 'text-red-400';
+              })()}`}>{(() => {
+                const res = accuracyHistory.filter(r => r.resolved);
+                const corr = res.filter(r => r.correct).length;
+                return res.length ? (corr / res.length * 100).toFixed(0) + '%' : '—';
+              })()}</div>
+            </div>
+          </div>
+
+          {/* Resolved predictions list */}
+          {accuracyHistory.filter(r => r.resolved).length > 0 && (
+            <div>
+              <div className="text-[8px] font-bold text-slate-500 uppercase tracking-widest font-mono mb-2">Recent Results</div>
+              <div className="space-y-1.5 max-h-64 overflow-y-auto pr-1 custom-scrollbar">
+                {accuracyHistory.filter(r => r.resolved).reverse().slice(0, 20).map(r => (
+                  <div key={r.id} className="flex items-center justify-between bg-slate-950/30 border border-slate-800/50 rounded-lg px-3 py-2 text-[8px] font-mono">
+                    <div className="flex items-center gap-2">
+                      <span className="text-white font-bold">{r.ticker}</span>
+                      <span className={`${r.direction === 'BULLISH' ? 'text-emerald-400' : r.direction === 'BEARISH' ? 'text-red-400' : 'text-slate-400'}`}>{r.direction}</span>
+                      <span className="text-slate-600">→</span>
+                      <span className={r.correct ? 'text-emerald-400' : 'text-red-400'}>{r.correct ? '✅ Correct' : '❌ Wrong'}</span>
+                    </div>
+                    <div className="flex items-center gap-3 text-slate-500">
+                      <span>Entry ${r.entryPrice.toFixed(2)}</span>
+                      <span>Target ${r.targetPrice.toFixed(2)}</span>
+                      {r.actualPrice && <span>Actual ${r.actualPrice.toFixed(2)}</span>}
                     </div>
                   </div>
-                  <div>
-                    <div className="flex items-center justify-between text-[9px] mb-1">
-                      <span className="text-slate-500 font-mono">AI Confidence</span>
-                      <span className="font-mono font-bold text-white">{pred.confidence}%</span>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {accuracyHistory.filter(r => !r.resolved).length > 0 && (
+            <div>
+              <div className="text-[8px] font-bold text-slate-500 uppercase tracking-widest font-mono mb-2">Active Predictions (awaiting resolution)</div>
+              <div className="space-y-1.5 max-h-48 overflow-y-auto pr-1 custom-scrollbar">
+                {accuracyHistory.filter(r => !r.resolved).reverse().slice(0, 10).map(r => (
+                  <div key={r.id} className="flex items-center justify-between bg-slate-950/30 border border-slate-800/50 rounded-lg px-3 py-2 text-[8px] font-mono">
+                    <div className="flex items-center gap-2">
+                      <span className="text-white font-bold">{r.ticker}</span>
+                      <span className={`${r.direction === 'BULLISH' ? 'text-emerald-400' : r.direction === 'BEARISH' ? 'text-red-400' : 'text-slate-400'}`}>{r.direction}</span>
                     </div>
-                    <div className="w-full bg-slate-800 rounded-full h-1.5">
-                      <div className="h-1.5 rounded-full bg-gradient-to-r from-blue-500 to-blue-400" style={{ width: `${pred.confidence}%` }} />
+                    <div className="flex items-center gap-3 text-slate-500">
+                      <span>Entry ${r.entryPrice.toFixed(2)}</span>
+                      <span>Target ${r.targetPrice.toFixed(2)}</span>
+                      <span className="text-yellow-400">Resolves {r.targetDate}</span>
                     </div>
                   </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {accuracyHistory.length === 0 && (
+            <div className="text-center py-10">
+              <div className="text-3xl mb-2">📊</div>
+              <p className="text-[10px] text-slate-500 font-mono">No prediction history yet. Predictions will appear here once they reach their target date and can be verified against actual market prices.</p>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* GEMS */}
+      {activeModule === 'GEMS' && (
+        <div className="space-y-3">
+          <div className="flex justify-between items-center px-1">
+            <span className="text-[9px] uppercase font-bold text-slate-500 tracking-widest font-mono">💎 AI-Screened Gems — TA Verified</span>
+            <span className="text-[9px] text-emerald-400 font-mono bg-emerald-950/30 px-2 py-0.5 border border-emerald-900/50 rounded-full">{hiddenGems.length} GEMS · TA</span>
+          </div>
+          <div className="grid grid-cols-1 gap-3">
+            {hiddenGems.map((gem, _i) => {
+              const ta = gem.ta;
+              const sm = ta ? detectSmartMoney([], ta) : null;
+              const riskLabel = ta && ta.bollinger.width > 8 ? 'HIGH' : ta && ta.bollinger.width > 5 ? 'MEDIUM' : 'LOW';
+              const catalystText = ta ? (
+                ta.adx > 30 ? 'Strong trend momentum — ADX confirms directional strength' :
+                ta.rsi < 30 ? 'Oversold bounce setup — RSI mean reversion opportunity' :
+                ta.rsi > 70 ? 'Momentum continuation — riding strong uptrend' :
+                ta.stochRsi < 20 ? 'StochRSI oversold — potential reversal zone' :
+                ta.bollinger.width < 4 ? 'Bollinger squeeze — breakout imminent' :
+                'Favorable TA setup with balanced risk/reward'
+              ) : 'Awaiting technical data';
+              return (
+              <div key={_i} className="p-4 border border-slate-800 bg-slate-950/30 rounded-xl hover:border-emerald-700/50 transition-all duration-300 hover:shadow-lg hover:shadow-emerald-500/5">
+                <div className="flex items-start justify-between flex-wrap gap-2 mb-3">
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <span className="text-sm font-bold font-mono text-white">{gem.ticker}</span>
+                      {gem.hasRealData && <span className="text-[8px] text-emerald-500 font-mono bg-emerald-950/30 px-1 rounded border border-emerald-900/50">REAL</span>}
+                      <span className={`text-[8px] font-bold px-1.5 py-0.5 rounded-full ${riskLabel === 'LOW' ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30' : riskLabel === 'MEDIUM' ? 'bg-yellow-500/20 text-yellow-400 border border-yellow-500/30' : 'bg-red-500/20 text-red-400 border border-red-500/30'}`}>{riskLabel} RISK</span>
+                      {ta && <RegimeBadge regime={detectRegime(ta)} />}
+                    </div>
+                    <div className="text-[10px] text-slate-400">{gem.name}</div>
+                  </div>
+                  <div className="text-right">
+                    <div className="text-lg font-mono font-bold text-white">${gem.currentPrice.toFixed(2)}</div>
+                    <div className="text-[9px] font-mono text-slate-500">Market Price</div>
+                  </div>
+                </div>
+
+                <div className="bg-slate-950/60 rounded-lg p-3 mb-3 border-l-2 border-emerald-500/50">
+                  <p className="text-[10px] text-slate-300 leading-relaxed mb-2">{gem.ta ? aiGemReasoning(gem.ta, gem.ticker) : 'Loading technical analysis data — AI scanning in progress...'}</p>
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-[8px] text-yellow-400 font-mono">⚡ Signal:</span>
+                    <span className="text-[9px] text-slate-400">{catalystText}</span>
+                  </div>
+                </div>
+
+                {ta && (
+                  <div className="grid grid-cols-3 gap-2 mb-3 text-[8px] font-mono">
+                    <div className="bg-slate-950 rounded-lg p-2 text-center">
+                      <span className="text-slate-500 block">RSI</span>
+                      <span className="text-white font-bold text-[10px]">{ta.rsi.toFixed(1)}</span>
+                    </div>
+                    <div className="bg-slate-950 rounded-lg p-2 text-center">
+                      <span className="text-slate-500 block">ADX</span>
+                      <span className="text-white font-bold text-[10px]">{ta.adx.toFixed(1)}</span>
+                    </div>
+                    <div className="bg-slate-950 rounded-lg p-2 text-center">
+                      <span className="text-slate-500 block">Volatility</span>
+                      <span className={ta.bollinger.width > 6 ? 'text-red-400 font-bold text-[10px]' : 'text-white font-bold text-[10px]'}>{ta.bollinger.width.toFixed(1)}%</span>
+                    </div>
+                    {sm && (
+                      <>
+                        <div className="bg-slate-950 rounded-lg p-2 text-center col-span-2">
+                          <span className="text-slate-500 block">Smart Money</span>
+                          <span className={sm.accumulation > 60 ? 'text-emerald-400 font-bold text-[10px]' : 'text-slate-400 font-bold text-[10px]'}>
+                            {sm.institutionalActivity}
+                          </span>
+                        </div>
+                        <div className="bg-slate-950 rounded-lg p-2 text-center">
+                          <span className="text-slate-500 block">Accumulation</span>
+                          <span className="text-emerald-400 font-bold text-[10px]">{sm.accumulation.toFixed(0)}%</span>
+                        </div>
+                      </>
+                    )}
+                  </div>
+                )}
+
+                <ConfidenceBar value={gem.score} label="AI Score" color="#22c55e" />
+              </div>
+            )})}
+          </div>
+
+          <div className="p-3 rounded-lg bg-amber-500/5 border border-amber-500/20 text-[10px] text-amber-300 leading-relaxed">
+            ⚡ <b>AI Insight:</b> Gems screened via multi-factor analysis (RSI, ADX, volume accumulation, institutional activity, valuation gap). Diversify across 4-6 positions with proper position sizing.
+          </div>
+        </div>
+      )}
+
+      {/* SIGNALS */}
+      {activeModule === 'SIGNALS' && (
+        <div className="space-y-4">
+          <div className="flex justify-between items-center">
+            <span className="text-[9px] uppercase font-bold text-slate-500 tracking-widest font-mono">🎯 AI Buy Signals — TA-Validated</span>
+            <div className="flex bg-slate-950/60 p-0.5 border border-slate-800 rounded-lg">
+              <button onClick={() => setHorizonFilter('SHORT')} className={`px-3 py-1 text-[9px] font-bold rounded-lg transition-all ${horizonFilter === 'SHORT' ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30' : 'text-slate-500 hover:text-white'}`}>⚡ Short</button>
+              <button onClick={() => setHorizonFilter('LONG')} className={`px-3 py-1 text-[9px] font-bold rounded-lg transition-all ${horizonFilter === 'LONG' ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30' : 'text-slate-500 hover:text-white'}`}>🏛️ Long</button>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 gap-3">
+            {signalPrices.filter(sig => {
+              const months = parseInt(sig.timeframe) || 3;
+              return horizonFilter === 'SHORT' ? months <= 6 : months > 3;
+            }).map((sig, idx) => {
+              const ta = taData[sig.ticker];
+              return (
+              <div key={idx} className="border border-slate-800 bg-slate-950/30 rounded-xl p-4 hover:border-slate-700/80 transition-all duration-300 hover:shadow-lg">
+                <div className="flex items-start justify-between flex-wrap gap-2 mb-3">
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <span className="text-sm font-bold font-mono text-white">{sig.ticker}</span>
+                      <span className={`text-[8px] font-mono font-bold px-1.5 py-0.5 rounded uppercase ${sig.riskIndex === 'LOW' ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20' : sig.riskIndex === 'MEDIUM' ? 'bg-amber-500/10 text-amber-400 border border-amber-500/20' : 'bg-red-500/10 text-red-400 border border-red-500/20'}`}>{sig.riskIndex} RISK</span>
+                      {ta && <RegimeBadge regime={detectRegime(ta)} />}
+                      <span className="text-[8px] text-slate-500 font-mono">{sig.timeframe}</span>
+                    </div>
+                    <div className="text-[10px] text-slate-400 mt-0.5">{sig.name}</div>
+                  </div>
+                  <div className="text-right font-mono">
+                    <div className="text-[8px] text-slate-500 uppercase font-bold">Price</div>
+                    <div className="text-xs font-bold text-emerald-400">${sig.price.toFixed(2)}</div>
+                  </div>
+                </div>
+
+                {ta && (
+                  <div className="grid grid-cols-4 gap-2 mb-3 text-[8px] font-mono">
+                    <div className="bg-slate-950 rounded-lg p-2 text-center">
+                      <span className="text-slate-500 block">RSI</span>
+                      <span className="text-white font-bold">{ta.rsi.toFixed(1)}</span>
+                    </div>
+                    <div className="bg-slate-950 rounded-lg p-2 text-center">
+                      <span className="text-slate-500 block">ADX</span>
+                      <span className="text-white font-bold">{ta.adx.toFixed(1)}</span>
+                    </div>
+                    <div className="bg-slate-950 rounded-lg p-2 text-center">
+                      <span className="text-slate-500 block">Momentum</span>
+                      <span className={ta.macd.histogram > 0 ? 'text-emerald-400 font-bold' : 'text-red-400 font-bold'}>
+                        {ta.macd.histogram > 0 ? '▲' : '▼'} {Math.abs(ta.macd.histogram).toFixed(2)}
+                      </span>
+                    </div>
+                    <div className="bg-slate-950 rounded-lg p-2 text-center">
+                      <span className="text-slate-500 block">MACD</span>
+                      <span className={`font-bold ${ta.macd.line > ta.macd.signal ? 'text-emerald-400' : 'text-red-400'}`}>
+                        {ta.macd.line > ta.macd.signal ? 'Bull' : 'Bear'}
+                      </span>
+                    </div>
+                  </div>
+                )}
+
+                <div className="mb-3">
+                  <ConfidenceBar value={sig.confidence} label="AI Confidence" />
+                </div>
+
+                <div className="bg-slate-950 p-3 border border-slate-800/80 rounded-lg text-[10px] leading-relaxed text-slate-300">
+                  <span className="text-emerald-400 font-bold font-mono text-[8px] block uppercase mb-1">🤖 AI Context Reasoning:</span>
+                  {sig.reasoning}
                 </div>
               </div>
             )})}
@@ -476,133 +1077,210 @@ export default function AIAnalyticsHub({ marketMode }: { marketMode: 'INDIAN' | 
         </div>
       )}
 
-      {/* ========== MODULE 3: UNDERRATED GEMS ========== */}
-      {activeModule === 'GEMS' && (
-        <div className="space-y-3 animate-fade-in">
-          <div className="flex justify-between items-center px-1">
-            <span className="text-[9px] uppercase font-bold text-slate-500 tracking-widest font-mono">
-              💎 AI-Screened Underrated Opportunities — Real Prices
-            </span>
-            <span className="text-[9px] text-emerald-400 font-mono bg-emerald-950/30 px-2 py-0.5 border border-emerald-900/50 rounded-full">
-              {hiddenGems.length} GEMS {isLive ? '· REALTIME' : '· CACHED'}
-            </span>
-          </div>
+      {/* LEARNING TAB */}
+      {activeModule === 'LEARNING' && <LearningTab />}
 
-          <div className="grid grid-cols-1 gap-3">
-            {hiddenGems.map((gem, _i) => (
-              <div key={_i} className="p-4 border border-slate-800 bg-slate-950/30 rounded-xl hover:border-emerald-700/50 transition-all duration-300 hover:shadow-lg hover:shadow-emerald-500/5">
-                <div className="flex items-start justify-between flex-wrap gap-2 mb-3">
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <span className="text-sm font-bold font-mono text-white">{gem.ticker}</span>
-                      {stocks[gem.ticker]?.price && <span className="text-[8px] text-emerald-500 font-mono bg-emerald-950/30 px-1 rounded border border-emerald-900/50">REAL</span>}
-                      <span className={`text-[8px] font-bold px-1.5 py-0.5 rounded-full ${
-                        gem.risk === 'LOW' ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30' :
-                        gem.risk === 'MEDIUM' ? 'bg-yellow-500/20 text-yellow-400 border border-yellow-500/30' :
-                        'bg-red-500/20 text-red-400 border border-red-500/30'
-                      }`}>{gem.risk} RISK</span>
-                    </div>
-                    <div className="text-[10px] text-slate-400">{gem.name} · {gem.sector}</div>
-                  </div>
-                  <div className="text-right">
-                    <div className="text-lg font-mono font-bold text-white">${gem.currentPrice.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div>
-                    <div className="text-[10px] font-mono">
-                      <span className="text-slate-500">Target: </span>
-                      <span className="text-emerald-400 font-bold">${gem.targetPrice.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
-                      <span className="text-emerald-400 font-bold ml-1">{gem.upside}</span>
-                    </div>
-                  </div>
-                </div>
+    </div>
+  );
+}
 
-                <div className="bg-slate-950/60 rounded-lg p-3 mb-3 border-l-2 border-emerald-500/50">
-                  <div className="text-[8px] text-emerald-400 font-bold font-mono uppercase mb-1">📊 Profit Potential Report</div>
-                  <p className="text-[10px] text-slate-300 leading-relaxed mb-2">{gem.reason}</p>
-                  <div className="flex items-center gap-1.5">
-                    <span className="text-[8px] text-yellow-400 font-mono">⚡ Catalyst:</span>
-                    <span className="text-[9px] text-slate-400">{gem.catalyst}</span>
-                  </div>
-                </div>
+function LearningTab() {
+  const [refreshKey, setRefreshKey] = React.useState(0);
+  React.useEffect(() => {
+    const timer = setInterval(() => setRefreshKey(k => k + 1), 60000);
+    return () => clearInterval(timer);
+  }, []);
 
-                <div className="flex items-center gap-2">
-                  <span className="text-[8px] text-slate-500 font-mono">AI Score:</span>
-                  <div className="flex-1 bg-slate-800 rounded-full h-1.5">
-                    <div className="h-1.5 rounded-full bg-gradient-to-r from-emerald-500 to-emerald-300" style={{ width: `${gem.score}%` }} />
-                  </div>
-                  <span className="text-[9px] font-mono font-bold text-white">{gem.score}/100</span>
-                </div>
-              </div>
-            ))}
-          </div>
+  const report = getAILearningReport();
+  const snapshot = getAILearningSnapshot();
+  const weights = getAIIndicatorWeights();
+  const calibration = getAICalibrationReport();
+  const indicatorPerf = getAIIndicatorPerformance();
+  const failurePatterns = getAIFailurePatterns();
 
-          <div className="p-3 rounded-lg bg-amber-500/5 border border-amber-500/20 text-[10px] text-amber-300 leading-relaxed">
-            ⚡ <b>AI Insight:</b> These gems passed multi-factor screening (valuation gap, growth trajectory, insider holding patterns, institutional accumulation). Diversify across 4-6 positions with proper position sizing for asymmetric risk-reward.
+  const perfEntries = Object.entries(indicatorPerf)
+    .filter(([_, r]) => r.totalOccurrences >= 2)
+    .sort((a, b) => b[1].accuracy - a[1].accuracy);
+
+  const failEntries = Object.entries(failurePatterns)
+    .sort((a, b) => b[1].totalOccurrences - a[1].totalOccurrences)
+    .slice(0, 8);
+
+  return (
+    <div className="space-y-4 animate-fade-in">
+      {snapshot.totalResolvedPredictions > 0 && (
+        <div className="border border-slate-800 bg-slate-900/20 rounded-2xl p-5">
+          <div className="text-[9px] uppercase font-bold text-slate-500 tracking-widest font-mono mb-4">🧠 AI Self-Learning — Knowledge Snapshot</div>
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-[8px] font-mono">
+            <div className="bg-slate-950/40 rounded-lg p-2.5 border border-slate-800/40 text-center">
+              <span className="text-slate-500 block">Predictions Analyzed</span>
+              <span className="text-white font-bold text-xs">{snapshot.totalPredictionsAnalyzed}</span>
+            </div>
+            <div className="bg-slate-950/40 rounded-lg p-2.5 border border-slate-800/40 text-center">
+              <span className="text-slate-500 block">Resolved</span>
+              <span className="text-white font-bold text-xs">{snapshot.totalResolvedPredictions}</span>
+            </div>
+            <div className="bg-slate-950/40 rounded-lg p-2.5 border border-slate-800/40 text-center">
+              <span className="text-slate-500 block">Calibration</span>
+              <span className={`font-bold text-xs ${snapshot.calibrationQuality === 'EXCELLENT' ? 'text-emerald-400' : snapshot.calibrationQuality === 'GOOD' ? 'text-green-400' : snapshot.calibrationQuality === 'FAIR' ? 'text-yellow-400' : 'text-red-400'}`}>{snapshot.calibrationQuality}</span>
+            </div>
+            <div className="bg-slate-950/40 rounded-lg p-2.5 border border-slate-800/40 text-center">
+              <span className="text-slate-500 block">Days Active</span>
+              <span className="text-white font-bold text-xs">{snapshot.daysActive}</span>
+            </div>
           </div>
         </div>
       )}
 
-      {/* ========== MODULE 4: BUY SIGNALS ========== */}
-      {activeModule === 'SIGNALS' && (
-        <div className="space-y-4 animate-fade-in">
-          <div className="flex justify-between items-center">
-            <span className="text-[9px] uppercase font-bold text-slate-500 tracking-widest font-mono">🎯 AI Buy Recommendations — {isLive ? 'Real-Time Feed' : 'Cached'}</span>
-            <div className="flex bg-slate-950/60 p-0.5 border border-slate-800 rounded-lg">
-              <button onClick={() => setHorizonFilter('SHORT')} className={`px-3 py-1 text-[9px] font-bold rounded-lg transition-all ${horizonFilter === 'SHORT' ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30' : 'text-slate-500 hover:text-white'}`}>⚡ Short-Term</button>
-              <button onClick={() => setHorizonFilter('LONG')} className={`px-3 py-1 text-[9px] font-bold rounded-lg transition-all ${horizonFilter === 'LONG' ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30' : 'text-slate-500 hover:text-white'}`}>🏛️ Long-Term</button>
+      {perfEntries.length > 0 && (
+        <div className="border border-slate-800 bg-slate-900/20 rounded-2xl p-5">
+          <div className="text-[9px] uppercase font-bold text-slate-500 tracking-widest font-mono mb-4">📊 Indicator Performance Ranking (Learned)</div>
+          <div className="space-y-1.5">
+            {perfEntries.map(([name, r]) => {
+              const barColor = r.accuracy >= 70 ? '#22c55e' : r.accuracy >= 50 ? '#eab308' : '#ef4444';
+              return (
+                <div key={name} className="flex items-center gap-2 text-[8px] font-mono">
+                  <span className="text-slate-400 w-16 shrink-0">{name}</span>
+                  <div className="flex-1 bg-slate-800 rounded-full h-2 overflow-hidden">
+                    <div className="h-full rounded-full transition-all" style={{ width: `${r.accuracy}%`, background: barColor }} />
+                  </div>
+                  <span className="text-white font-bold w-8 text-right">{r.accuracy.toFixed(0)}%</span>
+                  <span className="text-slate-600 w-12 text-right">({r.totalOccurrences}x)</span>
+                  {r.bestRegime && <span className="text-emerald-500/60 w-20 truncate">best: {r.bestRegime}</span>}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div className="border border-slate-800 bg-slate-900/20 rounded-2xl p-5">
+          <div className="text-[9px] uppercase font-bold text-slate-500 tracking-widest font-mono mb-4">⚖️ Adaptive Indicator Weights</div>
+          <div className="grid grid-cols-2 gap-2 text-[8px] font-mono">
+            {Object.entries(weights.weights).map(([ind, w]) => {
+              const isHigh = w > 1.1;
+              const isLow = w < 0.9;
+              return (
+                <div key={ind} className="bg-slate-950/40 rounded-lg p-2 border border-slate-800/40 flex justify-between items-center">
+                  <span className="text-slate-400">{ind.charAt(0).toUpperCase() + ind.slice(1)}</span>
+                  <span className={`font-bold ${isHigh ? 'text-emerald-400' : isLow ? 'text-red-400' : 'text-white'}`}>{w.toFixed(2)}x</span>
+                </div>
+              );
+            })}
+          </div>
+          <div className="mt-2 text-[7px] text-slate-600 font-mono">Total samples: {weights.totalSamples}</div>
+        </div>
+
+        <div className="border border-slate-800 bg-slate-900/20 rounded-2xl p-5">
+          <div className="text-[9px] uppercase font-bold text-slate-500 tracking-widest font-mono mb-4">📐 Confidence Calibration</div>
+          <div className="space-y-2 text-[8px] font-mono">
+            <div className="flex justify-between bg-slate-950/40 rounded-lg p-2.5 border border-slate-800/40">
+              <span className="text-slate-400">Quality</span>
+              <span className={`font-bold ${calibration.quality === 'EXCELLENT' ? 'text-emerald-400' : calibration.quality === 'GOOD' ? 'text-green-400' : calibration.quality === 'FAIR' ? 'text-yellow-400' : 'text-red-400'}`}>{calibration.quality}</span>
+            </div>
+            <div className="flex justify-between bg-slate-950/40 rounded-lg p-2.5 border border-slate-800/40">
+              <span className="text-slate-400">Overconfidence</span>
+              <span className={`font-bold ${calibration.overconfidenceLevel === 'LOW' ? 'text-emerald-400' : calibration.overconfidenceLevel === 'MODERATE' ? 'text-yellow-400' : 'text-red-400'}`}>{calibration.overconfidenceLevel}</span>
+            </div>
+            <div className="flex justify-between bg-slate-950/40 rounded-lg p-2.5 border border-slate-800/40">
+              <span className="text-slate-400">Underconfidence</span>
+              <span className={`font-bold ${calibration.underconfidenceLevel === 'LOW' ? 'text-emerald-400' : calibration.underconfidenceLevel === 'MODERATE' ? 'text-yellow-400' : 'text-red-400'}`}>{calibration.underconfidenceLevel}</span>
+            </div>
+            <div className="mt-2 p-2 bg-slate-950/60 rounded-lg border border-slate-800/50 text-[7px] text-slate-400 leading-relaxed">
+              {calibration.recommendation}
             </div>
           </div>
+        </div>
+      </div>
 
-          <div className="grid grid-cols-1 gap-3">
-            {activeSignals.map((sig, idx) => (
-              <div key={idx} className="border border-slate-800 bg-slate-950/30 rounded-xl p-4 hover:border-slate-700/80 transition-all duration-300 hover:shadow-lg">
-                <div className="flex items-start justify-between flex-wrap gap-2 mb-3">
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <span className="text-sm font-bold font-mono text-white">{sig.ticker}</span>
-                      <span className={`text-[8px] font-mono font-bold px-1.5 py-0.5 rounded uppercase ${
-                        sig.riskIndex === 'LOW' ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20' :
-                        sig.riskIndex === 'MEDIUM' ? 'bg-amber-500/10 text-amber-400 border border-amber-500/20' :
-                        'bg-red-500/10 text-red-400 border border-red-500/20'
-                      }`}>{sig.riskIndex} RISK</span>
-                      <span className="text-[8px] text-slate-500 font-mono">{sig.timeframe}</span>
-                    </div>
-                    <div className="text-[10px] text-slate-400 mt-0.5">{sig.name}</div>
-                  </div>
-
-                  <div className="flex items-center gap-4 font-mono text-right">
-                    <div>
-                      <div className="text-[8px] text-slate-500 uppercase font-bold">Price</div>
-                      <div className="text-xs font-bold text-emerald-400">${sig.currentPrice.toFixed(2)}</div>
-                    </div>
-                    <div>
-                      <div className="text-[8px] text-slate-500 uppercase font-bold">Target</div>
-                      <div className="text-xs font-bold text-white">${sig.targetPrice.toFixed(2)}</div>
-                    </div>
-                    <div>
-                      <div className="text-[8px] text-slate-500 uppercase font-bold">Upside</div>
-                      <div className="text-[9px] font-bold bg-emerald-500/10 text-emerald-400 px-1.5 py-0.5 rounded border border-emerald-500/20">{sig.upside}</div>
-                    </div>
-                  </div>
+      {failEntries.length > 0 && (
+        <div className="border border-slate-800 bg-slate-900/20 rounded-2xl p-5">
+          <div className="text-[9px] uppercase font-bold text-slate-500 tracking-widest font-mono mb-4">⚠️ Failure Pattern Analysis</div>
+          <div className="space-y-1.5">
+            {failEntries.map(([_, fp], i) => (
+              <div key={i} className="bg-slate-950/40 rounded-lg p-2.5 border border-slate-800/40 text-[8px] font-mono">
+                <div className="flex items-center justify-between mb-1">
+                  <span className="text-slate-300 font-bold truncate max-w-[250px]">{fp.patternName}</span>
+                  <span className={`text-[7px] font-bold px-1.5 py-0.5 rounded ${fp.severity === 'CRITICAL' ? 'bg-red-500/20 text-red-400 border border-red-500/30' : fp.severity === 'HIGH' ? 'bg-orange-500/20 text-orange-400 border border-orange-500/30' : fp.severity === 'MEDIUM' ? 'bg-yellow-500/20 text-yellow-400 border border-yellow-500/30' : 'bg-slate-500/20 text-slate-400 border border-slate-500/30'}`}>{fp.severity}</span>
                 </div>
-
-                <div className="mb-3">
-                  <div className="flex items-center justify-between text-[8px] mb-1">
-                    <span className="text-slate-500 font-mono">AI Confidence</span>
-                    <span className="font-mono font-bold text-white">{sig.confidence}%</span>
-                  </div>
-                  <div className="w-full bg-slate-800 rounded-full h-1.5">
-                    <div className="h-1.5 rounded-full bg-gradient-to-r from-blue-500 to-emerald-400" style={{ width: `${sig.confidence}%` }} />
-                  </div>
+                <div className="flex gap-4 text-[7px] text-slate-500">
+                  <span>Occurrences: {fp.totalOccurrences}</span>
+                  <span>Repeat rate: {fp.repeatRate.toFixed(0)}%</span>
+                  <span>Avg confidence: {fp.avgConfidenceAtFailure.toFixed(0)}%</span>
                 </div>
-
-                <div className="bg-slate-950 p-3 border border-slate-800/80 rounded-lg text-[10px] leading-relaxed text-slate-300">
-                  <span className="text-emerald-400 font-bold font-mono text-[8px] block uppercase mb-1">🤖 AI Core Context Reasoning:</span>
-                  {sig.aiReasoning}
+                <div className="flex gap-2 mt-1">
+                  {fp.commonRegimes.map(reg => (
+                    <span key={reg} className="text-[6px] px-1 py-0.5 rounded bg-slate-800 text-slate-500">{reg}</span>
+                  ))}
                 </div>
               </div>
             ))}
           </div>
+        </div>
+      )}
+
+      {report && report.topLessons.length > 0 && (
+        <div className="border border-slate-800 bg-slate-900/20 rounded-2xl p-5">
+          <div className="text-[9px] uppercase font-bold text-slate-500 tracking-widest font-mono mb-4">📈 AI Evolution — Lessons Learned</div>
+          <div className="space-y-2">
+            {report.topLessons.map((lesson, i) => (
+              <div key={i} className="flex items-start gap-2 text-[8px] font-mono">
+                <span className="text-emerald-500 mt-0.5">▸</span>
+                <span className="text-slate-300">{lesson}</span>
+              </div>
+            ))}
+          </div>
+          {report.recommendations.length > 0 && (
+            <div className="mt-4 p-3 bg-slate-950/60 rounded-lg border border-slate-800/50">
+              <div className="text-[7px] uppercase font-bold text-slate-500 tracking-widest font-mono mb-2">🔄 Recommendations</div>
+              <div className="space-y-1">
+                {report.recommendations.map((rec, i) => (
+                  <div key={i} className="flex items-start gap-2 text-[8px] font-mono">
+                    <span className="text-amber-500 mt-0.5">→</span>
+                    <span className="text-slate-400">{rec}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {snapshot.totalResolvedPredictions === 0 && (
+        <div className="border border-slate-800 bg-slate-900/20 rounded-2xl p-8 text-center">
+          <div className="text-3xl mb-2">🧠</div>
+          <div className="text-[10px] font-mono text-slate-500">AI learning engine is waiting for resolved predictions.</div>
+          <div className="text-[8px] font-mono text-slate-600 mt-1">As predictions expire and get resolved, the AI will analyze results and build statistical knowledge automatically.</div>
         </div>
       )}
     </div>
   );
+}
+
+function aiGemReasoning(ta: TAIndicators, ticker: string): string {
+  const parts: string[] = [];
+  if (ta.rsi > 50 && ta.rsi < 70) parts.push(`RSI at ${ta.rsi.toFixed(0)} in bullish sweet spot`);
+  else if (ta.rsi < 35) parts.push(`RSI at ${ta.rsi.toFixed(0)} — oversold bounce candidate`);
+  else if (ta.rsi > 70) parts.push(`RSI at ${ta.rsi.toFixed(0)} — strong momentum but approaching overbought`);
+  if (ta.adx > 30) parts.push(`strong trend (ADX ${ta.adx.toFixed(0)})`);
+  else if (ta.adx > 20) parts.push(`trend developing (ADX ${ta.adx.toFixed(0)})`);
+  else parts.push(`no clear trend (ADX ${ta.adx.toFixed(0)})`);
+  if (ta.macd.histogram > 0) parts.push('MACD positive');
+  else parts.push('MACD negative');
+  if (ta.supertrend.direction === 'up') parts.push('supertrend bullish');
+  else parts.push('supertrend bearish');
+  const volNote = ta.volumeSma > 0 ? `volume ${ta.volumeSma.toFixed(0)}` : '';
+  if (volNote) parts.push(volNote);
+  return `${ticker}: ${parts.join(' · ')}. Score ${computeGemScore(ta, { accumulation: 50, distribution: 50 })}/95 — AI-selected from ${ALL_SCAN_TICKERS.length} scanned stocks.`;
+}
+
+function detectRegime(ta: TAIndicators): string {
+  if (ta.adx > 35 && Math.abs(ta.rsi - 50) > 25) return 'STRONG_TREND';
+  if (ta.adx > 25) return 'WEAK_TREND';
+  if (ta.bollinger.width > 8) return 'HIGH_VOLATILITY';
+  if (ta.rsi > 80 || ta.rsi < 20) return 'PANIC';
+  if (ta.adx < 20 && ta.bollinger.width < 4) return 'RANGING';
+  if (ta.adx > 30 && ta.bollinger.width > 6) return 'BREAKOUT';
+  return 'RANGING';
 }

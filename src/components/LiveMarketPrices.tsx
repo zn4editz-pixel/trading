@@ -3,7 +3,8 @@ import React, { useState } from 'react';
 import { useMarketData } from '@/lib/MarketDataContext';
 
 export default function LiveMarketPrices() {
-  const { stocks, isLive } = useMarketData();
+  const { stocks, connectionStatus } = useMarketData();
+  const isLive = connectionStatus !== 'disconnected';
   const [filterMarket, setFilterMarket] = useState<'ALL' | 'INDIAN' | 'INTERNATIONAL'>('ALL');
   const [sortBy, setSortBy] = useState<'changePercent' | 'volume' | 'price'>('changePercent');
 
@@ -37,8 +38,9 @@ export default function LiveMarketPrices() {
         <div>
           <h2 className="text-lg font-bold text-white font-mono tracking-tight">💹 Live Market Prices — Real-Time Feed</h2>
           <p className="text-[9px] text-slate-500 font-mono">
-            Real data from Yahoo Finance · Updates every 10s · Smooth 1s interpolation
-            {!isLive && <span className="text-red-400 ml-2">⚠️ API unavailable — showing cached</span>}
+            Real data from Yahoo Finance · Updates every 10s
+            {connectionStatus === 'disconnected' && <span className="text-red-400 ml-2">⚠️ No connection — data frozen</span>}
+            {connectionStatus === 'drifting' && <span className="text-emerald-600 ml-2 text-[7px]">smooth interpolation</span>}
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -60,8 +62,8 @@ export default function LiveMarketPrices() {
             <option value="price">Sort: Price</option>
           </select>
           <span className="text-[8px] text-slate-600 font-mono flex items-center gap-1 bg-slate-950 px-2 py-1 rounded-full border border-slate-800">
-            <span className={`h-1.5 w-1.5 rounded-full ${isLive ? 'bg-emerald-500 animate-pulse' : 'bg-red-500'}`} />
-            {count} stocks · {isLive ? 'LIVE' : 'CACHED'}
+            <span className={`h-1.5 w-1.5 rounded-full ${connectionStatus === 'disconnected' ? 'bg-red-500' : 'bg-emerald-500 animate-pulse'}`} />
+            {count} stocks · {connectionStatus === 'disconnected' ? 'OFFLINE' : 'LIVE'}{connectionStatus === 'drifting' ? ' ~' : ''}
           </span>
         </div>
       </div>
@@ -135,10 +137,10 @@ export default function LiveMarketPrices() {
       </div>
 
       <div className="flex items-center justify-between text-[8px] text-slate-600 font-mono border-t border-slate-800/50 pt-3">
-        <span>Real data from Yahoo Finance · Updated every 10s with smooth 1s interpolation</span>
+        <span>Real data from Yahoo Finance · Updates every 10s{connectionStatus === 'drifting' ? ' · Smooth 1s interpolation active' : ''}{connectionStatus === 'disconnected' ? ' · Data frozen — no connection' : ''}</span>
         <span className="flex items-center gap-1">
-          <span className={`h-1.5 w-1.5 rounded-full ${isLive ? 'bg-emerald-500 animate-pulse' : 'bg-red-500'}`} />
-          {isLive ? 'Live' : 'Offline'}
+          <span className={`h-1.5 w-1.5 rounded-full ${connectionStatus === 'disconnected' ? 'bg-red-500' : 'bg-emerald-500 animate-pulse'}`} />
+          {connectionStatus === 'disconnected' ? 'Offline' : connectionStatus === 'drifting' ? 'Live ~' : 'Live'}
         </span>
       </div>
     </div>

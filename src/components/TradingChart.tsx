@@ -80,7 +80,7 @@ export default function TradingChart({ marketMode }: { marketMode: 'INDIAN' | 'I
       <div className="flex items-center justify-between mb-4">
         <div>
           <div className="flex items-center gap-2">
-            <span className="text-[10px] font-semibold text-slate-500 uppercase tracking-wider">{marketMode} — Real-Time Index</span>
+            <span className="text-[10px] font-semibold text-slate-500 uppercase tracking-wider">{marketMode} — Index Chart</span>
             <span className="status-dot green"></span>
           </div>
           <div className="flex items-baseline gap-3 mt-1">
@@ -97,8 +97,8 @@ export default function TradingChart({ marketMode }: { marketMode: 'INDIAN' | 'I
             <div className="text-[9px] text-slate-500 font-mono uppercase">24h Volume</div>
             <div className="text-xs font-mono text-slate-300">{(candles.reduce((s, c) => s + c.volume, 0) / 1000000).toFixed(1)}M</div>
           </div>
-          <span className="inline-flex items-center px-2 py-1 rounded bg-emerald-500/10 border border-emerald-500/20 text-[10px] font-mono font-medium text-emerald-400 animate-pulse-glow">
-            ▲ LIVE
+          <span className="inline-flex items-center px-2 py-1 rounded bg-slate-800 border border-slate-700 text-[9px] font-mono font-medium text-slate-400">
+            SIMULATED
           </span>
         </div>
       </div>

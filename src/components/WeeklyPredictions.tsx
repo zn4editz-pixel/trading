@@ -1,6 +1,8 @@
 'use client';
-import React, { useMemo } from 'react';
-import { useMarketData } from '@/lib/MarketDataContext';
+import React, { useMemo, useRef, useState, useEffect } from 'react';
+import { useMarketData, type QuoteData } from '@/lib/MarketDataContext';
+import { calculateIndicators, buildCandleHistory, type OHLC, type TAIndicators } from '@/lib/technicalAnalysis';
+import { addPredictions, getExpiryDate } from '@/lib/predictionStore';
 
 interface DayPrediction {
   date: string; day: string; time: string; ticker: string; name: string;
@@ -26,12 +28,10 @@ function getNextWeekDates(): { date: string; day: string }[] {
   return result;
 }
 
-/* eslint-disable @typescript-eslint/no-explicit-any */
-function getPrice(stocks: Record<string, any>, ticker: string, fallback: number): number {
+function getPrice(stocks: Record<string, { price: number }>, ticker: string, fallback: number): number {
   const s = stocks[ticker];
   return s?.price && s.price > 0 ? s.price : fallback;
 }
-/* eslint-enable @typescript-eslint/no-explicit-any */
 
 interface PredictionMeta {
   time: string; ticker: string; name: string; direction: 'BULLISH' | 'BEARISH' | 'NEUTRAL';
@@ -76,8 +76,38 @@ const PREDICTION_POOL_META: { [day: string]: PredictionMeta[] } = {
 };
 
 export default function WeeklyPredictions() {
-  const { stocks, isLive } = useMarketData();
+  const { stocks, connectionStatus, getHistory } = useMarketData();
+  const isLive = connectionStatus !== 'disconnected';
   const weekDates = getNextWeekDates();
+  const [taCache, setTaCache] = useState<Record<string, TAIndicators>>({});
+  const lastComputeRef = useRef(0);
+  const lastWeeklyHashRef = useRef('');
+
+  // Compute TA for all unique tickers, throttled to 60s
+  useEffect(() => {
+    const now = Date.now();
+    if (now - lastComputeRef.current < 60000) return;
+    lastComputeRef.current = now;
+
+    const allTickers = new Set<string>();
+    for (const metas of Object.values(PREDICTION_POOL_META)) {
+      for (const m of metas) allTickers.add(m.ticker);
+    }
+    const priceMap = stocks as Record<string, QuoteData>;
+    const newTa: Record<string, TAIndicators> = {};
+
+    for (const ticker of allTickers) {
+      const hist = getHistory(ticker);
+      const current = priceMap[ticker];
+      if (!hist || hist.length < 50 || !current || current.price <= 0) continue;
+      const candles = buildCandleHistory(hist, current.price, current.volume, current.prevClose);
+      if (candles.length >= 50) {
+        const ta = calculateIndicators(candles);
+        if (ta) newTa[ticker] = ta;
+      }
+    }
+    setTaCache(newTa);
+  }, [stocks, getHistory]);
 
   const predictionPools = useMemo((): { [day: string]: DayPrediction[] } => {
     const pools: { [day: string]: DayPrediction[] } = {};
@@ -85,38 +115,67 @@ export default function WeeklyPredictions() {
       pools[day] = metas.map(m => {
         const realPrice = getPrice(stocks, m.ticker, m.fallbackPrice);
         const entry = realPrice;
-        const target = parseFloat((entry * (1 + m.targetPct)).toFixed(2));
+        const ta = taCache[m.ticker];
+
+        let targetPct = m.targetPct;
+        let stopPct = m.stopPct;
+        let adjConfidence = m.confidence;
+
+        if (ta) {
+          const atrPct = ta.atr / entry;
+          const rsiFactor = ta.rsi > 50 && ta.rsi < 70 ? 1.2 : ta.rsi > 70 ? 0.7 : ta.rsi < 30 ? 1.5 : 1.0;
+          const adxFactor = ta.adx > 25 ? 1.3 : 1.0;
+          targetPct = (m.direction === 'BULLISH' ? 1 : m.direction === 'BEARISH' ? -1 : 0) * atrPct * 3 * rsiFactor * adxFactor;
+          stopPct = atrPct * 1.8 * adxFactor;
+          adjConfidence = Math.min(65, Math.round(m.confidence * 0.6 + (ta.adx * 0.4)));
+        }
+
+        const target = parseFloat((entry * (1 + targetPct)).toFixed(2));
         const stopLoss = m.direction === 'BULLISH'
-          ? parseFloat((entry * (1 - m.stopPct)).toFixed(2))
+          ? parseFloat((entry * (1 - stopPct)).toFixed(2))
           : m.direction === 'BEARISH'
-          ? parseFloat((entry * (1 + m.stopPct)).toFixed(2))
-          : parseFloat((entry * (1 - m.stopPct)).toFixed(2));
+          ? parseFloat((entry * (1 + stopPct)).toFixed(2))
+          : parseFloat((entry * (1 - stopPct)).toFixed(2));
         return {
-          date: '',
-          day,
-          time: m.time,
-          ticker: m.ticker,
-          name: m.name,
-          direction: m.direction,
-          entry, target, stopLoss,
-          confidence: m.confidence,
-          catalyst: m.catalyst,
-          reasoning: m.reasoning,
+          date: '', day, time: m.time, ticker: m.ticker, name: m.name,
+          direction: m.direction, entry, target, stopLoss,
+          confidence: adjConfidence, catalyst: m.catalyst, reasoning: m.reasoning,
         };
       });
     }
     return pools;
-  }, [stocks]);
+  }, [stocks, taCache]);
+
+  // Record predictions to trust store — throttled with hash dedup
+  useEffect(() => {
+    const allPreds = Object.values(predictionPools).flat();
+    const now = new Date().toISOString().split('T')[0];
+    let hash = '';
+    for (const p of allPreds) hash += `${p.ticker}|${p.entry.toFixed(2)}|${p.target.toFixed(2)}|${p.confidence},`;
+    if (hash === lastWeeklyHashRef.current) return;
+    lastWeeklyHashRef.current = hash;
+    addPredictions(allPreds.map(p => ({
+      ticker: p.ticker, name: p.name, source: 'WEEKLY_PREDICTIONS' as const,
+      predictionType: 'WEEKLY' as const, direction: p.direction,
+      bullishProb: p.direction === 'BULLISH' ? 70 : p.direction === 'BEARISH' ? 30 : 50,
+      bearishProb: p.direction === 'BEARISH' ? 70 : p.direction === 'BULLISH' ? 30 : 50,
+      confidence: p.confidence, entryPrice: p.entry, targetPrice: p.target,
+      stopLoss: p.stopLoss, expectedVolatility: 35, marketCondition: '',
+      regime: '', sentimentScore: 50, taSnapshot: null,
+      reasoning: [p.catalyst, p.reasoning],
+      targetDate: now, expiryDate: getExpiryDate('WEEKLY'),
+    })));
+  }, [predictionPools]);
 
   return (
     <div className="space-y-5 animate-fade-in">
       <div className="flex items-center justify-between">
         <div>
           <h2 className="text-lg font-bold text-white font-mono tracking-tight">📅 AI Weekly Prediction Engine</h2>
-          <p className="text-[9px] text-slate-500 font-mono">Next-week forecasts — Entry, Target, Stop Loss, Reasoning — {isLive ? 'Real-Time Prices' : 'Cached Prices'}</p>
+          <p className="text-[9px] text-slate-500 font-mono">Next-week forecasts — Entry, Target, Stop Loss, Reasoning {connectionStatus === 'disconnected' ? '⚠️ No connection — data frozen' : ''}</p>
         </div>
         <div className="flex items-center gap-2 text-[9px] text-slate-600 font-mono">
-          <span className={`h-1.5 w-1.5 rounded-full ${isLive ? 'bg-emerald-500 animate-pulse' : 'bg-red-500'}`} />
+          <span className={`h-1.5 w-1.5 rounded-full ${connectionStatus === 'disconnected' ? 'bg-red-500' : 'bg-emerald-500 animate-pulse'}`} />
           Week of {weekDates[0]?.date} — {weekDates[6]?.date}
         </div>
       </div>

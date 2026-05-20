@@ -1,5 +1,4 @@
 import YahooFinance from 'yahoo-finance2';
-/* eslint-disable @typescript-eslint/no-explicit-any */
 
 const yahooFinance = new YahooFinance();
 
@@ -21,11 +20,10 @@ export const dynamic = 'force-dynamic';
 export async function GET() {
   try {
     const allSymbols = [...STOCK_SYMBOLS, ...INDEX_SYMBOLS];
-    const result: any = await yahooFinance.quote(allSymbols);
-    const quotes: any[] = Array.isArray(result) ? result : [result];
-
-    const stocks: Record<string, any> = {};
-    const indices: Record<string, any> = {};
+    const result = await yahooFinance.quote(allSymbols);
+    const quotes = Array.isArray(result) ? result : [result];
+    const stocks: Record<string, object> = {};
+    const indices: Record<string, object> = {};
 
     for (const q of quotes) {
       const sym = String(q?.symbol || '');
@@ -55,7 +53,7 @@ export async function GET() {
     }
 
     return Response.json({ stocks, indices, timestamp: Date.now() });
-  } catch (error: any) {
-    return Response.json({ error: error.message, timestamp: Date.now() }, { status: 500 });
+  } catch (error) {
+    return Response.json({ error: error instanceof Error ? error.message : 'Unknown error', timestamp: Date.now() }, { status: 500 });
   }
 }

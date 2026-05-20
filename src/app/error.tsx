@@ -8,7 +8,7 @@ export default function ErrorPage({ error, reset }: { error: Error & { digest?: 
         <h1 className="text-xl font-bold text-red-400 font-mono mb-2">Terminal Error</h1>
         <p className="text-[10px] text-slate-400 mb-6 font-mono">The quant engine encountered an unexpected state</p>
         <div className="bg-slate-950 rounded-lg p-3 mb-6 text-left">
-          <p className="text-[9px] text-slate-500 font-mono break-all">{error.message || 'Unknown error'}</p>
+          <p className="text-[9px] text-slate-500 font-mono break-all">{error?.message || 'Unknown error'}</p>
         </div>
         <button
           onClick={reset}

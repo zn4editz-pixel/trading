@@ -1,12 +1,14 @@
 'use client';
-import React, { Suspense } from 'react';
+import React, { Suspense, useEffect } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { MarketDataProvider } from '@/lib/MarketDataContext';
+import { startSessionMonitor, isSessionValid } from '@/lib/sessionManager';
 
 const NAV_ITEMS = [
   { key: 'workspace', label: '🛡️ Command Workspace' },
   { key: 'stocks', label: '📋 Stock Lists' },
   { key: 'predictions', label: '📅 Weekly Predictions' },
+  { key: 'trust', label: '🔍 AI Trust Engine' },
   { key: 'prices', label: '💹 Live Prices' },
 ] as const;
 
@@ -79,6 +81,14 @@ function TickerBar() {
 }
 
 export default function DashboardLayout({ children }: { children: React.ReactNode }) {
+  useEffect(() => {
+    if (!isSessionValid()) {
+      window.location.href = '/login';
+      return;
+    }
+    return startSessionMonitor(60000);
+  }, []);
+
   return (
     <MarketDataProvider>
       <div className="flex min-h-screen bg-slate-950 text-slate-100 overflow-hidden">

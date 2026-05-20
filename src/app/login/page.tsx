@@ -1,6 +1,7 @@
 'use client';
 import React, { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
+import { loginWithSupabase, createSessionCookie, logActivity } from '@/lib/sessionManager';
 
 const ADMIN_EMAIL = 'zn4.editz@gmail.com';
 const ADMIN_PASSWORD = 'admin@safwan';
@@ -16,11 +17,9 @@ export default function LoginPage() {
   const [resetSent, setResetSent] = useState(false);
   const router = useRouter();
 
-  /* eslint-disable react-hooks/set-state-in-effect */
   useEffect(() => {
     setDemoMode(process.env.NEXT_PUBLIC_DEMO_MODE === 'true');
   }, []);
-  /* eslint-enable react-hooks/set-state-in-effect */
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -33,171 +32,135 @@ export default function LoginPage() {
         setLoading(false);
         return;
       }
-      document.cookie = 'admin_auth=true; path=/; max-age=86400; SameSite=Lax';
+      setLoading(false);
+      const session = { email, loginTime: Date.now(), expiresAt: Date.now() + 4 * 60 * 60 * 1000 };
+      createSessionCookie(session);
+      logActivity('login', 'Admin login via demo mode');
       router.push('/dashboard');
       router.refresh();
       return;
     }
 
     try {
-      const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
-      if (!supabaseUrl || !supabaseUrl.startsWith('http')) {
-        setErr('Supabase is not configured. Set NEXT_PUBLIC_SUPABASE_URL in .env.local');
-        setLoading(false);
-        return;
+      const result = await loginWithSupabase(email, password);
+      if (result.success) {
+        router.push('/dashboard');
+        router.refresh();
+      } else {
+        setErr(result.error || 'Login failed. Check your credentials.');
       }
-
-      const { createBrowserClient } = await import('@supabase/ssr');
-      const supabase = createBrowserClient(
-        supabaseUrl,
-        process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || ''
-      );
-
-      const { data, error } = await supabase.auth.signInWithPassword({ email, password });
-      if (error) {
-        setErr(error.message);
-        setLoading(false);
-        return;
-      }
-
-      if (data.user?.email !== ADMIN_EMAIL) {
-        await supabase.auth.signOut();
-        setErr('Access denied. Only the master administrator can enter.');
-        setLoading(false);
-        return;
-      }
-
-      router.refresh();
-      router.push('/dashboard');
     } catch {
-      setErr('Authentication service unavailable. Check Supabase configuration.');
+      setErr('Authentication service unavailable. Please try again.');
+    } finally {
       setLoading(false);
     }
   };
 
-  const handleForgotPassword = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setLoading(true);
-    setErr(null);
-
-    if (demoMode) {
-      setResetSent(true);
-      setLoading(false);
-      return;
-    }
-
+  const handleForgotPassword = async () => {
+    if (!resetEmail) return;
     try {
-      const { createBrowserClient } = await import('@supabase/ssr');
-      const supabase = createBrowserClient(
-        process.env.NEXT_PUBLIC_SUPABASE_URL || '',
-        process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || ''
-      );
-      const { error } = await supabase.auth.resetPasswordForEmail(resetEmail, {
-        redirectTo: `${window.location.origin}/login`,
-      });
-      if (error) {
-        setErr(error.message);
-      } else {
-        setResetSent(true);
+      const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
+      const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+      if (supabaseUrl && supabaseUrl.startsWith('http') && supabaseAnonKey) {
+        const { createBrowserClient } = await import('@supabase/ssr');
+        const supabase = createBrowserClient(supabaseUrl, supabaseAnonKey);
+        const { error } = await supabase.auth.resetPasswordForEmail(resetEmail);
+        if (error) { setErr(error.message); return; }
       }
+      setResetSent(true);
     } catch {
-      setErr('Password reset service unavailable.');
+      setErr('Password reset service unavailable');
     }
-    setLoading(false);
   };
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-slate-950 px-4 text-white">
-      <div className="w-full max-w-md rounded-2xl border border-slate-800 bg-slate-900/50 p-8 backdrop-blur-xl shadow-2xl">
-        <div className="flex items-center justify-between mb-2">
-          <div>
-            <h1 className="text-2xl font-bold tracking-tight text-emerald-400">Terminal Gate</h1>
-            <p className="text-[8px] text-slate-600 font-mono mt-0.5">MASTER ADMINISTRATOR v2.0</p>
+    <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-slate-950 via-slate-900 to-slate-950 relative overflow-hidden">
+      {/* Subtle grid overlay */}
+      <div className="absolute inset-0 bg-[url('data:image/svg+xml;base64,PHN2ZyB3aWR0aD0iNDAiIGhlaWdodD0iNDAiIHZpZXdCb3g9IjAgMCA0MCA0MCIgeG1sbnM9Imh0dHA6Ly93d3cudzMub3JnLzIwMDAvc3ZnIj48cGF0aCBkPSJNMCAwaDQwdjQwSDB6IiBmaWxsPSJub25lIiBzdHJva2U9InJnYmEoMjU1LDI1NSwyNTUsMC4wMykiIHN0cm9rZS13aWR0aD0iMSIvPjwvc3ZnPg==')] opacity-30" />
+
+      <div className="relative z-10 w-full max-w-md px-4">
+        <div className="border border-slate-800 bg-slate-900/60 backdrop-blur-xl rounded-3xl p-8 shadow-2xl shadow-emerald-900/10">
+          {/* Logo */}
+          <div className="text-center mb-8">
+            <div className="text-2xl font-mono font-bold tracking-tight">
+              <span className="text-white">A</span>
+              <span className="text-emerald-500">I</span>
+              <span className="text-slate-600 mx-1">·</span>
+              <span className="text-white">T</span>
+              <span className="text-emerald-500">RADER</span>
+            </div>
+            <div className="text-[8px] font-mono text-slate-600 mt-1 tracking-widest uppercase">Adaptive Market Intelligence</div>
+            {demoMode && (
+              <div className="mt-3 inline-flex items-center gap-1.5 px-2 py-0.5 bg-amber-500/10 border border-amber-500/30 rounded-full text-[8px] font-mono text-amber-400">
+                <span className="h-1.5 w-1.5 rounded-full bg-amber-500 animate-pulse" />
+                DEMO MODE
+              </div>
+            )}
           </div>
-          <span className="text-[10px] font-mono bg-emerald-950/30 text-emerald-500 border border-emerald-900/50 px-2 py-0.5 rounded">
-            SECURE
-          </span>
-        </div>
-        <p className="mb-6 text-xs text-slate-400">Authorized Master Administrator Handshake</p>
 
-        {err && <div className="mb-4 rounded-lg bg-red-950/40 border border-red-900 p-3 text-xs text-red-400">{err}</div>}
-
-        {resetSent && (
-          <div className="mb-4 rounded-lg bg-emerald-950/40 border border-emerald-900 p-3 text-xs text-emerald-400">
-            {demoMode
-              ? '✅ Password reset link has been simulated. In production, an email would be sent to zn4.editz@gmail.com. For now, use: admin@safwan'
-              : '✅ Password reset link has been sent to your email. Please check your inbox.'}
-          </div>
-        )}
-
-        {!showForgot ? (
+          {/* Login Form */}
           <form onSubmit={handleSubmit} className="space-y-4">
             <div>
-              <label className="block text-xs font-semibold text-slate-400 uppercase mb-1">Admin Email ID</label>
-              <input
-                type="email"
-                value={email}
-                onChange={e => setEmail(e.target.value)}
-                className="w-full rounded-lg border border-slate-800 bg-slate-950 p-3 text-sm focus:border-emerald-500 focus:outline-none"
-                placeholder={ADMIN_EMAIL}
-                required
-              />
+              <label className="text-[9px] font-mono text-slate-500 uppercase tracking-wider block mb-1.5">Email</label>
+              <input type="email" value={email} onChange={e => setEmail(e.target.value)}
+                placeholder="admin@example.com"
+                className="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-3 text-xs font-mono text-white placeholder-slate-700 focus:outline-none focus:border-emerald-500/50 focus:ring-1 focus:ring-emerald-500/20 transition-all"
+                required />
             </div>
             <div>
-              <label className="block text-xs font-semibold text-slate-400 uppercase mb-1">Access Token Password</label>
-              <input
-                type="password"
-                value={password}
-                onChange={e => setPassword(e.target.value)}
-                className="w-full rounded-lg border border-slate-800 bg-slate-950 p-3 text-sm focus:border-emerald-500 focus:outline-none"
+              <label className="text-[9px] font-mono text-slate-500 uppercase tracking-wider block mb-1.5">Password</label>
+              <input type="password" value={password} onChange={e => setPassword(e.target.value)}
                 placeholder="••••••••"
-                required
-              />
+                className="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-3 text-xs font-mono text-white placeholder-slate-700 focus:outline-none focus:border-emerald-500/50 focus:ring-1 focus:ring-emerald-500/20 transition-all"
+                required />
             </div>
-            <button
-              type="submit"
-              disabled={loading}
-              className="w-full rounded-lg bg-emerald-500 p-3 text-sm font-semibold text-slate-950 hover:bg-emerald-400 transition disabled:opacity-50"
-            >
-              {loading ? 'Validating Session...' : 'Authenticate'}
-            </button>
-            <button
-              type="button"
-              onClick={() => { setShowForgot(true); setErr(null); }}
-              className="w-full text-center text-[10px] text-slate-500 hover:text-slate-300 transition font-mono underline underline-offset-2"
-            >
-              Forgot Password?
+
+            {err && (
+              <div className="bg-red-950/30 border border-red-800/40 rounded-xl p-3 text-[10px] font-mono text-red-400 text-center">
+                {err}
+              </div>
+            )}
+
+            <button type="submit" disabled={loading}
+              className="w-full bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 disabled:cursor-not-allowed text-white text-xs font-bold font-mono py-3 rounded-xl transition-all duration-200 shadow-lg shadow-emerald-900/30 hover:shadow-emerald-900/50">
+              {loading ? 'Authenticating...' : 'Access Terminal'}
             </button>
           </form>
-        ) : (
-          <form onSubmit={handleForgotPassword} className="space-y-4">
-            <div>
-              <label className="block text-xs font-semibold text-slate-400 uppercase mb-1">Enter Admin Email</label>
-              <input
-                type="email"
-                value={resetEmail}
-                onChange={e => setResetEmail(e.target.value)}
-                className="w-full rounded-lg border border-slate-800 bg-slate-950 p-3 text-sm focus:border-emerald-500 focus:outline-none"
-                placeholder={ADMIN_EMAIL}
-                required
-              />
+
+          {/* Forgot Password */}
+          <div className="mt-4 text-center">
+            {!showForgot ? (
+              <button onClick={() => setShowForgot(true)} className="text-[9px] font-mono text-slate-600 hover:text-slate-400 transition-all">
+                Forgot access credentials?
+              </button>
+            ) : (
+              <div className="space-y-2">
+                <input type="email" value={resetEmail} onChange={e => setResetEmail(e.target.value)}
+                  placeholder="Enter your email"
+                  className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-[10px] font-mono text-white placeholder-slate-700 focus:outline-none focus:border-emerald-500/50" />
+                <div className="flex gap-2">
+                  <button onClick={handleForgotPassword}
+                    className="flex-1 bg-slate-800 hover:bg-slate-700 text-[9px] font-mono text-white py-2 rounded-lg transition-all">
+                    Send Reset
+                  </button>
+                  <button onClick={() => setShowForgot(false)}
+                    className="px-3 bg-slate-800 hover:bg-slate-700 text-[9px] font-mono text-slate-400 py-2 rounded-lg transition-all">
+                    Back
+                  </button>
+                </div>
+                {resetSent && (
+                  <div className="text-[9px] font-mono text-emerald-500">Reset link sent if email exists</div>
+                )}
+              </div>
+            )}
+          </div>
+
+          <div className="mt-6 pt-4 border-t border-slate-800/60 text-center">
+            <div className="text-[7px] font-mono text-slate-700 tracking-wider uppercase">
+              Authorized Personnel Only • All access monitored
             </div>
-            <button
-              type="submit"
-              disabled={loading}
-              className="w-full rounded-lg bg-emerald-500 p-3 text-sm font-semibold text-slate-950 hover:bg-emerald-400 transition disabled:opacity-50"
-            >
-              {loading ? 'Sending...' : 'Send Reset Link'}
-            </button>
-            <button
-              type="button"
-              onClick={() => { setShowForgot(false); setErr(null); setResetSent(false); }}
-              className="w-full text-center text-[10px] text-slate-500 hover:text-slate-300 transition font-mono underline underline-offset-2"
-            >
-              Back to Login
-            </button>
-          </form>
-        )}
+          </div>
+        </div>
       </div>
     </div>
   );
