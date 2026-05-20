@@ -1,0 +1,163 @@
+'use client';
+import React, { createContext, useContext, useState, useEffect, useRef, useCallback } from 'react';
+
+export interface QuoteData {
+  price: number; change: number; changePercent: number; high: number; low: number;
+  open: number; prevClose: number; volume: number; bid: number; ask: number;
+  marketCap?: number; pe?: number; dividendYield?: number;
+  name: string; timestamp: number;
+}
+
+const YAHOO_TO_TICKER: Record<string, string> = {
+  'RELIANCE.NS': 'RELIANCE', 'TCS.NS': 'TCS', 'HDFCBANK.NS': 'HDFCBANK',
+  'INFY.NS': 'INFY', 'ICICIBANK.NS': 'ICICIBANK', 'SBIN.NS': 'SBIN',
+  'BHARTIARTL.NS': 'BHARTIARTL', 'ITC.NS': 'ITC', 'KOTAKBANK.NS': 'KOTAKBANK',
+  'LT.NS': 'LT', 'WIPRO.NS': 'WIPRO', 'AXISBANK.NS': 'AXISBANK',
+  'BAJFINANCE.NS': 'BAJFINANCE', 'MARUTI.NS': 'MARUTI', 'TITAN.NS': 'TITAN',
+  'ASIANPAINT.NS': 'ASIANPAINT', 'NTPC.NS': 'NTPC', 'POWERGRID.NS': 'POWERGRID',
+  'ONGC.NS': 'ONGC', 'ADANIENT.NS': 'ADANIENT',
+  'TATASTEEL.NS': 'TATASTEEL', 'ZOMATO.NS': 'ZOMATO', 'IRFC.NS': 'IRFC', 'CDSL.NS': 'CDSL',
+};
+
+const INDEX_NAMES: Record<string, string> = {
+  '^NSEI': 'NIFTY 50', '^BSESN': 'SENSEX', '^GSPC': 'S&P 500', '^IXIC': 'NASDAQ',
+};
+
+interface MarketContextValue {
+  stocks: Record<string, QuoteData>;
+  indices: Record<string, QuoteData>;
+  getStock: (ticker: string) => QuoteData | undefined;
+  getIndex: (symbol: string) => QuoteData | undefined;
+  isLive: boolean;
+}
+
+const MarketContext = createContext<MarketContextValue>({
+  stocks: {}, indices: {}, getStock: () => undefined, getIndex: () => undefined, isLive: false,
+});
+
+export function useMarketData() {
+  return useContext(MarketContext);
+}
+
+export function MarketDataProvider({ children }: { children: React.ReactNode }) {
+  const [stocks, setStocks] = useState<Record<string, QuoteData>>({});
+  const [indices, setIndices] = useState<Record<string, QuoteData>>({});
+  const [isLive, setIsLive] = useState(false);
+  const lastReal = useRef<Record<string, { price: number; prevClose: number; volume: number; time: number }>>({});
+  const failCount = useRef(0);
+
+  /* eslint-disable @typescript-eslint/no-explicit-any */
+  const fetchQuotes = useCallback(async () => {
+    try {
+      const res = await fetch('/api/quotes');
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = await res.json();
+      if (data.error) throw new Error(data.error);
+
+      const now = Date.now();
+      const newStocks: Record<string, QuoteData> = {};
+      const newIndices: Record<string, QuoteData> = {};
+
+      for (const [yahooSym, info] of Object.entries(data.stocks || {})) {
+        const ticker = YAHOO_TO_TICKER[yahooSym] || yahooSym.replace('.NS', '');
+        const q = info as any;
+        if (q && typeof q.price === 'number') {
+          const entry: QuoteData = {
+            price: q.price, change: q.change || 0, changePercent: q.changePercent || 0,
+            high: q.high || q.price, low: q.low || q.price,
+            open: q.open || q.price, prevClose: q.prevClose || q.price,
+            volume: q.volume || 0, bid: q.bid || q.price, ask: q.ask || q.price,
+            marketCap: q.marketCap, pe: q.pe, dividendYield: q.dividendYield,
+            name: q.name || ticker, timestamp: now,
+          };
+          newStocks[ticker] = entry;
+          lastReal.current[ticker] = { price: q.price, prevClose: q.prevClose || q.price, volume: q.volume || 0, time: now };
+        }
+      }
+
+      for (const [yahooSym, info] of Object.entries(data.indices || {})) {
+        const q = info as any;
+        if (q && typeof q.price === 'number') {
+          newIndices[yahooSym] = {
+            price: q.price, change: q.change || 0, changePercent: q.changePercent || 0,
+            high: q.high || q.price, low: q.low || q.price,
+            open: q.open || q.price, prevClose: q.prevClose || q.price,
+            volume: q.volume || 0, bid: 0, ask: 0,
+            name: INDEX_NAMES[yahooSym] || yahooSym, timestamp: now,
+          };
+          lastReal.current[yahooSym] = { price: q.price, prevClose: q.prevClose || q.price, volume: 0, time: now };
+        }
+      }
+
+      setStocks(newStocks);
+      setIndices(newIndices);
+      setIsLive(true);
+      failCount.current = 0;
+    } catch (_) { // eslint-disable-line @typescript-eslint/no-unused-vars
+      failCount.current++;
+      if (failCount.current > 3) {
+        setIsLive(false);
+      }
+    }
+  }, []);
+  /* eslint-enable @typescript-eslint/no-explicit-any */
+
+  // Fetch real data every 10 seconds
+  useEffect(() => {
+    const timer = setInterval(fetchQuotes, 10000);
+    /* eslint-disable-next-line react-hooks/set-state-in-effect */
+    fetchQuotes();
+    return () => clearInterval(timer);
+  }, [fetchQuotes]);
+
+  // Smooth drift every 1s between real fetches
+  useEffect(() => {
+    const driftTimer = setInterval(() => {
+      setStocks(prev => {
+        const next: Record<string, QuoteData> = {};
+        for (const [ticker, s] of Object.entries(prev)) {
+          const real = lastReal.current[ticker];
+          if (!real) { next[ticker] = s; continue; }
+          const secondsSinceReal = (Date.now() - real.time) / 1000;
+          const maxDrift = real.price * 0.0005 * Math.min(secondsSinceReal, 10);
+          const drift = (Math.random() - 0.5) * maxDrift * 2;
+          const newPrice = parseFloat((s.price + drift).toFixed(2));
+          if (newPrice <= 0) { next[ticker] = s; continue; }
+          const change = parseFloat((newPrice - real.prevClose).toFixed(2));
+          const changePercent = parseFloat(((change / real.prevClose) * 100).toFixed(2));
+          const high = parseFloat((Math.max(s.high || newPrice, newPrice)).toFixed(2));
+          const low = parseFloat((Math.min(s.low || newPrice, newPrice)).toFixed(2));
+          const volume = (s.volume || 0) + Math.floor(Math.random() * 1000);
+          next[ticker] = { ...s, price: newPrice, change, changePercent, high, low, volume };
+        }
+        return next;
+      });
+
+      setIndices(prev => {
+        const next: Record<string, QuoteData> = {};
+        for (const [sym, s] of Object.entries(prev)) {
+          const real = lastReal.current[sym];
+          if (!real) { next[sym] = s; continue; }
+          const drift = (Math.random() - 0.5) * real.price * 0.0003;
+          const newPrice = parseFloat((s.price + drift).toFixed(2));
+          if (newPrice <= 0) { next[sym] = s; continue; }
+          const change = parseFloat((newPrice - real.prevClose).toFixed(2));
+          const changePercent = parseFloat(((change / real.prevClose) * 100).toFixed(2));
+          next[sym] = { ...s, price: newPrice, change, changePercent };
+        }
+        return next;
+      });
+    }, 1000);
+
+    return () => clearInterval(driftTimer);
+  }, []);
+
+  const getStock = useCallback((ticker: string) => stocks[ticker], [stocks]);
+  const getIndex = useCallback((symbol: string) => indices[symbol], [indices]);
+
+  return (
+    <MarketContext.Provider value={{ stocks, indices, getStock, getIndex, isLive }}>
+      {children}
+    </MarketContext.Provider>
+  );
+}
