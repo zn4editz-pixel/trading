@@ -146,13 +146,15 @@ export function MarketDataProvider({ children }: { children: React.ReactNode }) 
       setStocks(newStocks);
       setIndices(newIndices);
       setIsLive(true);
-      setConnectionStatus(isDrifting ? 'drifting' : 'live');
+      setConnectionStatus('live');
       failCount.current = 0;
     } catch (_) { // eslint-disable-line @typescript-eslint/no-unused-vars
       failCount.current++;
-      if (failCount.current >= 1) {
+      if (failCount.current >= 3) {
         setIsLive(false);
         setConnectionStatus('disconnected');
+      } else if (failCount.current >= 1) {
+        setConnectionStatus('drifting');
       }
     }
   }, [isDrifting]);
@@ -182,7 +184,6 @@ export function MarketDataProvider({ children }: { children: React.ReactNode }) 
     function startDrift() {
       if (driftTimerRef.current) return;
       setIsDrifting(true);
-      setConnectionStatus('drifting');
       driftTimerRef.current = setInterval(() => {
         if (!isLiveRef.current) {
           clearDrift();

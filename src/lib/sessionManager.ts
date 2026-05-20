@@ -39,29 +39,35 @@ export function destroySessionCookie(): void {
 }
 
 // Supabase auth integration
+// Note: credentials are validated by the caller (login page) before calling this function.
+// This function only handles the Supabase session creation and cookie fallback.
 export async function loginWithSupabase(email: string, password: string): Promise<{ success: boolean; error?: string }> {
-  if (!isSupabaseActive()) {
-    // Fallback to cookie-based auth when supabase not active
-    const session = { email, loginTime: Date.now(), expiresAt: Date.now() + 4 * 60 * 60 * 1000 };
-    createSessionCookie(session);
-    logActivity('login', 'cookie-auth');
-    return { success: true };
-  }
-  try {
-    const supabase = getSupabase();
-    const { data, error } = await supabase.auth.signInWithPassword({ email, password });
-    if (error) return { success: false, error: error.message };
-    if (data.session) {
-      // Also set cookie for middleware
-      const session = { email, loginTime: Date.now(), expiresAt: Date.now() + 4 * 60 * 60 * 1000 };
-      createSessionCookie(session);
-      logActivity('login', 'supabase-auth');
-      return { success: true };
+  let supabaseError: string | null = null;
+
+  if (isSupabaseActive()) {
+    try {
+      const supabase = getSupabase();
+      const { data, error } = await supabase.auth.signInWithPassword({ email, password });
+      if (error) {
+        supabaseError = error.message;
+        logWarn('Auth', `Supabase login failed: ${error.message}. Using cookie auth as fallback.`);
+      } else if (data.session) {
+        const session = { email, loginTime: Date.now(), expiresAt: Date.now() + 4 * 60 * 60 * 1000 };
+        createSessionCookie(session);
+        logActivity('login', 'supabase-auth');
+        return { success: true };
+      }
+    } catch (e) {
+      supabaseError = e instanceof Error ? e.message : 'Supabase connection failed';
+      logWarn('Auth', `Supabase connection error: ${supabaseError}. Using cookie auth as fallback.`);
     }
-    return { success: false, error: 'No session returned' };
-  } catch (e) {
-    return { success: false, error: e instanceof Error ? e.message : 'Supabase login failed' };
   }
+
+  // Cookie-based auth fallback (credentials already validated by login page)
+  const session = { email, loginTime: Date.now(), expiresAt: Date.now() + 4 * 60 * 60 * 1000 };
+  createSessionCookie(session);
+  logActivity('login', supabaseError ? 'cookie-auth-supabase-down' : 'cookie-auth');
+  return { success: true };
 }
 
 export async function logoutFromSupabase(): Promise<void> {

@@ -112,7 +112,7 @@ export default function AIAnalyticsHub({ marketMode }: { marketMode: 'INDIAN' | 
   const [taData, setTaData] = useState<Record<string, TAIndicators>>({});
   const [dailyWeeklyMap, setDailyWeeklyMap] = useState<Record<string, DailyWeeklyPrediction>>({});
   const [marketCondition, setMarketCondition] = useState<MarketCondition | null>(null);
-  const [signalPrices, setSignalPrices] = useState<({ ticker: string; name: string; ticker2: string; name2: string; riskIndex: 'LOW' | 'MEDIUM' | 'HIGH'; reasoning: string; confidence: number; timeframe: string; price: number })[]>([]);
+  const [signalPrices, setSignalPrices] = useState<({ ticker: string; name: string; riskIndex: 'LOW' | 'MEDIUM' | 'HIGH'; reasoning: string; confidence: number; timeframe: string; price: number })[]>([]);
   const [selectedTicker, setSelectedTicker] = useState<string | null>(null);
   const [lastUpdated, setLastUpdated] = useState('');
   const [accuracyHistory, setAccuracyHistory] = useState<TrackPrediction[]>([]);
@@ -270,7 +270,7 @@ export default function AIAnalyticsHub({ marketMode }: { marketMode: 'INDIAN' | 
     setHiddenGems(gemResults.sort((a, b) => b.score - a.score).slice(0, 6));
 
     // Dynamic signals: scan predictions and TA to find best setups
-    const dynamicSignals: { ticker: string; name: string; ticker2: string; name2: string; riskIndex: 'LOW' | 'MEDIUM' | 'HIGH'; reasoning: string; confidence: number; timeframe: string; price: number }[] = [];
+    const dynamicSignals: { ticker: string; name: string; riskIndex: 'LOW' | 'MEDIUM' | 'HIGH'; reasoning: string; confidence: number; timeframe: string; price: number }[] = [];
     for (const p of newPredictions) {
       if (p.direction === 'NEUTRAL' || p.confidence < 40) continue;
       const ta = newTaMap[p.ticker];
@@ -285,7 +285,6 @@ export default function AIAnalyticsHub({ marketMode }: { marketMode: 'INDIAN' | 
       const reasoning = `${p.ticker} — ${p.direction} setup with ${trendDesc}. ${rsiNote}, ${macdNote}. ${isNearSupport ? 'Near key support level — favorable risk/reward. ' : ''}Confidence ${p.confidence}% from multi-factor TA analysis.`;
       dynamicSignals.push({
         ticker: p.ticker, name: p.name,
-        ticker2: p.ticker, name2: p.name,
         riskIndex,
         reasoning,
         confidence: p.confidence,

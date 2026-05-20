@@ -26,12 +26,14 @@ export default function LoginPage() {
     setLoading(true);
     setErr(null);
 
+    // Always validate against hardcoded admin credentials first
+    if (email !== ADMIN_EMAIL || password !== ADMIN_PASSWORD) {
+      setErr('Access denied. Only the master administrator can enter.');
+      setLoading(false);
+      return;
+    }
+
     if (demoMode) {
-      if (email !== ADMIN_EMAIL || password !== ADMIN_PASSWORD) {
-        setErr('Access denied. Only the master administrator can enter.');
-        setLoading(false);
-        return;
-      }
       setLoading(false);
       const session = { email, loginTime: Date.now(), expiresAt: Date.now() + 4 * 60 * 60 * 1000 };
       createSessionCookie(session);
