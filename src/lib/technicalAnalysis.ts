@@ -685,6 +685,43 @@ export function computeDailyWeeklyPrediction(
   };
 }
 
+// --- Hourly Prediction ---
+export interface HourlyPrediction {
+  direction: 'BULLISH' | 'BEARISH' | 'NEUTRAL';
+  confidence: number;
+  targetPrice: number;
+  reasoning: string[];
+}
+
+export function computeHourlyPrediction(ticker: string, price: number, ta: TAIndicators): HourlyPrediction {
+  let bullScore = 0, bearScore = 0;
+  const reasoning: string[] = [];
+
+  if (ta.rsi > 50 && ta.rsi < 70) { bullScore += 25; reasoning.push(`RSI ${ta.rsi.toFixed(0)} — bullish`); }
+  else if (ta.rsi > 70) { bearScore += 20; reasoning.push(`RSI ${ta.rsi.toFixed(0)} — overbought`); }
+  else if (ta.rsi < 35) { bullScore += 20; reasoning.push(`RSI ${ta.rsi.toFixed(0)} — oversold bounce`); }
+
+  if (ta.macd.histogram > 0) { bullScore += 20; reasoning.push('MACD histogram positive — upward momentum'); }
+  else { bearScore += 20; reasoning.push('MACD histogram negative — downward pressure'); }
+
+  if (ta.supertrend.direction === 'up') { bullScore += 20; reasoning.push('Supertrend bullish'); }
+  else { bearScore += 20; reasoning.push('Supertrend bearish'); }
+
+  const priceVsEma = price > ta.ema[20] ? 15 : -15;
+  if (priceVsEma > 0) bullScore += priceVsEma; else bearScore += Math.abs(priceVsEma);
+
+  const total = bullScore + bearScore || 1;
+  const dominance = Math.max(bullScore, bearScore) / total;
+  const rawConf = Math.max(bullScore, bearScore) * dominance;
+  const confidence = Math.min(65, Math.max(15, Math.round(rawConf)));
+
+  const direction: 'BULLISH' | 'BEARISH' | 'NEUTRAL' = bullScore > bearScore + 10 ? 'BULLISH' : bearScore > bullScore + 10 ? 'BEARISH' : 'NEUTRAL';
+  const atrHourly = ta.atr * 0.3;
+  const targetPrice = direction === 'BULLISH' ? price + atrHourly : direction === 'BEARISH' ? price - atrHourly : price;
+
+  return { direction, confidence, targetPrice: parseFloat(targetPrice.toFixed(2)), reasoning };
+}
+
 // --- Historical Accuracy Tracker ---
 export interface PredictionRecord {
   ticker: string;

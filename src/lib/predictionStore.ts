@@ -27,7 +27,7 @@ export interface StoredPrediction {
   name: string;
   source: 'AI_QUANT' | 'WEEKLY_PREDICTIONS';
   createdAt: number;
-  predictionType: 'DAILY' | 'WEEKLY' | 'MONTHLY' | 'CUSTOM';
+  predictionType: 'HOURLY' | 'DAILY' | 'WEEKLY' | 'MONTHLY' | 'CUSTOM';
   direction: 'BULLISH' | 'BEARISH' | 'NEUTRAL';
   bullishProb: number;
   bearishProb: number;
@@ -69,6 +69,7 @@ export interface TrustMetrics {
   failedPredictions: number;
   partialPredictions: number;
   pendingResolutions: number;
+  hourlyAccuracy: number;
   dailyAccuracy: number;
   weeklyAccuracy: number;
   monthlyAccuracy: number;
@@ -123,12 +124,13 @@ export function getDateKey(offsetDays: number): string {
   return d.toISOString().split('T')[0];
 }
 
-export function getExpiryDate(type: 'DAILY' | 'WEEKLY' | 'MONTHLY'): string {
+export function getExpiryDate(type: 'HOURLY' | 'DAILY' | 'WEEKLY' | 'MONTHLY'): string {
   const d = new Date();
-  if (type === 'DAILY') d.setDate(d.getDate() + 1);
+  if (type === 'HOURLY') d.setHours(d.getHours() + 1);
+  else if (type === 'DAILY') d.setDate(d.getDate() + 1);
   else if (type === 'WEEKLY') d.setDate(d.getDate() + 7);
   else d.setMonth(d.getMonth() + 1);
-  return d.toISOString().split('T')[0];
+  return d.toISOString();
 }
 
 function isDuplicate(existing: StoredPrediction[], input: { ticker: string; predictionType: string; direction: string; confidence: number; entryPrice: number }): boolean {
@@ -175,11 +177,12 @@ export function addPredictions(
 
 export function resolvePending(stockPrices: Record<string, { price: number }>): StoredPrediction[] {
   const predictions = load();
-  const today = new Date().toISOString().split('T')[0];
+  const now = new Date();
   let changed = false;
 
   const updated = predictions.map(p => {
-    if (p.resolved || p.expiryDate > today || p.entryPrice <= 0) return p;
+    const expiryDate = new Date(p.expiryDate);
+    if (p.resolved || expiryDate > now || p.entryPrice <= 0) return p;
     const current = stockPrices[p.ticker];
     if (!current || current.price <= 0) return p;
 
@@ -326,10 +329,14 @@ export function computeTrustMetrics(resolved?: StoredPrediction[]): TrustMetrics
     : 0;
 
   // Per-type accuracy
+  const hourlyResolved = resolvedList.filter(p => p.predictionType === 'HOURLY');
   const dailyResolved = resolvedList.filter(p => p.predictionType === 'DAILY');
   const weeklyResolved = resolvedList.filter(p => p.predictionType === 'WEEKLY');
   const monthlyResolved = resolvedList.filter(p => p.predictionType === 'MONTHLY');
 
+  const hourlyAccuracy = hourlyResolved.length > 0
+    ? (hourlyResolved.filter(p => p.result === 'CORRECT' || p.result === 'PARTIAL').length / hourlyResolved.length) * 100
+    : 0;
   const dailyAccuracy = dailyResolved.length > 0
     ? (dailyResolved.filter(p => p.result === 'CORRECT' || p.result === 'PARTIAL').length / dailyResolved.length) * 100
     : 0;
@@ -402,6 +409,7 @@ export function computeTrustMetrics(resolved?: StoredPrediction[]): TrustMetrics
     failedPredictions: wrong.length,
     partialPredictions: partial.length,
     pendingResolutions: pending.length,
+    hourlyAccuracy: parseFloat(hourlyAccuracy.toFixed(1)),
     dailyAccuracy: parseFloat(dailyAccuracy.toFixed(1)),
     weeklyAccuracy: parseFloat(weeklyAccuracy.toFixed(1)),
     monthlyAccuracy: parseFloat(monthlyAccuracy.toFixed(1)),

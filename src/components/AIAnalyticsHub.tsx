@@ -1,7 +1,7 @@
 'use client';
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { useMarketData, type QuoteData } from '@/lib/MarketDataContext';
-import { calculateIndicators, generateMLPrediction, ensureMLModel, detectSmartMoney, computeDailyWeeklyPrediction, assessMarketCondition, buildCandleHistory, type OHLC, type TAIndicators, type PredictionScore, type DailyWeeklyPrediction, type MarketCondition } from '@/lib/technicalAnalysis';
+import { calculateIndicators, generateMLPrediction, ensureMLModel, detectSmartMoney, computeDailyWeeklyPrediction, computeHourlyPrediction, assessMarketCondition, buildCandleHistory, type OHLC, type TAIndicators, type PredictionScore, type DailyWeeklyPrediction, type HourlyPrediction, type MarketCondition } from '@/lib/technicalAnalysis';
 import { type MLModel } from '@/lib/mlEngine';
 import { addPredictions, getExpiryDate, getDateKey, computeTrustMetrics, resolvePending, getResolvedPredictions } from '@/lib/predictionStore';
 import { runAILearningOnResolved, getAILearningReport, getAIIndicatorWeights, getAIIndicatorPerformance, getAIFailurePatterns, getAICalibrationReport, getAILearningSnapshot } from '@/lib/aiLearningIntegration';
@@ -393,6 +393,30 @@ export default function AIAnalyticsHub({ marketMode }: { marketMode: 'INDIAN' | 
         signalQuality: dw.signalQuality,
         targetDate: getDateKey(1),
         expiryDate: getExpiryDate('DAILY'),
+      });
+    }
+    // Also record hourly outlooks for all tickers with TA data
+    for (const [ticker, ta] of Object.entries(newTaMap)) {
+      const price = priceMap[ticker]?.price;
+      if (!price || price <= 0 || storeRecords.some(r => r.ticker === ticker && r.predictionType === 'HOURLY')) continue;
+      const hp = computeHourlyPrediction(ticker, price, ta);
+      storeRecords.push({
+        ticker, name: priceMap[ticker]?.name || ticker, source: 'AI_QUANT',
+        predictionType: 'HOURLY',
+        direction: hp.direction, bullishProb: hp.direction === 'BULLISH' ? 60 : 35,
+        bearishProb: hp.direction === 'BEARISH' ? 60 : 35,
+        confidence: hp.confidence, entryPrice: price, targetPrice: hp.targetPrice,
+        expectedVolatility: 25, marketCondition: marketCondition?.description || '',
+        regime: '', sentimentScore: 50,
+        taSnapshot: ta ? {
+          rsi: ta.rsi, macd: ta.macd.line, adx: ta.adx,
+          bollingerWidth: ta.bollinger.width, atr: ta.atr,
+          stochRsi: ta.stochRsi, supertrendDirection: ta.supertrend.direction,
+        } : null,
+        fullSnapshot: ta ? buildSnapshotFromTA(ta, price, priceMap[ticker]?.volume || 0) : undefined,
+        reasoning: hp.reasoning,
+        targetDate: getDateKey(0),
+        expiryDate: getExpiryDate('HOURLY'),
       });
     }
     if (storeRecords.length > 0) {

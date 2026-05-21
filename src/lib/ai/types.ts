@@ -25,7 +25,7 @@ export interface AIMemoryPrediction {
   name: string;
   source: 'AI_QUANT' | 'WEEKLY_PREDICTIONS';
   createdAt: number;
-  predictionType: 'DAILY' | 'WEEKLY' | 'MONTHLY' | 'CUSTOM';
+  predictionType: 'HOURLY' | 'DAILY' | 'WEEKLY' | 'MONTHLY' | 'CUSTOM';
   direction: 'BULLISH' | 'BEARISH' | 'NEUTRAL';
   bullishProb: number;
   bearishProb: number;
