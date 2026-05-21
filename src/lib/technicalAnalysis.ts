@@ -595,6 +595,7 @@ export function computeDailyWeeklyPrediction(
   ticker: string,
   price: number,
   ta: TAIndicators,
+  session?: { isClosingHalfHour: boolean; minutesToClose: number; dayOfWeek: number; sessionLabel: string },
 ): DailyWeeklyPrediction {
   // Daily: short-term momentum from RSI, MACD, Supertrend
   const rsiShort = ta.rsi;
@@ -659,10 +660,27 @@ export function computeDailyWeeklyPrediction(
 
   const trendQuality: 'WEAK' | 'MODERATE' | 'STRONG' = ta.adx > 30 ? 'STRONG' : ta.adx > 20 ? 'MODERATE' : 'WEAK';
 
+  // Session-aware adjustments (real-time, no fake data)
+  let sessionPenalty = 0;
+  if (session) {
+    if (session.isClosingHalfHour) {
+      sessionPenalty = 8;
+      weeklyReasoning.push('Closing half-hour — daily prediction adjusted for session end');
+    }
+    if (session.dayOfWeek === 5 && weeklyDirection === 'BULLISH') {
+      sessionPenalty = 5;
+      weeklyReasoning.push('Friday — bullish conviction reduced for weekend risk');
+    }
+    if (session.sessionLabel === 'POST_MARKET') {
+      sessionPenalty = 0;
+      weeklyReasoning.push('Market closed — prediction based on closing price');
+    }
+  }
+
   // Signal quality — deflated, more demanding
   const dailyWeeklyAlign = dailyDirection === weeklyDirection;
   const alignmentBonus = dailyWeeklyAlign ? 8 : (dailyDirection === 'NEUTRAL' || weeklyDirection === 'NEUTRAL' ? 2 : -5);
-  const signalScore = Math.round(dailyConfidence * 0.35 + weeklyConfidence * 0.35 + alignmentBonus + Math.min(Math.max(ta.adx - 15, 0), 20));
+  const signalScore = Math.round(dailyConfidence * 0.35 + weeklyConfidence * 0.35 + alignmentBonus + Math.min(Math.max(ta.adx - 15, 0), 20) - sessionPenalty);
   const signalQuality: 'POOR' | 'FAIR' | 'GOOD' | 'EXCELLENT' = signalScore > 80 ? 'EXCELLENT' : signalScore > 60 ? 'GOOD' : signalScore > 40 ? 'FAIR' : 'POOR';
 
   const volatilityPenalty = ta.bollinger.width > 8 ? 12 : ta.bollinger.width > 6 ? 6 : 0;
@@ -693,7 +711,12 @@ export interface HourlyPrediction {
   reasoning: string[];
 }
 
-export function computeHourlyPrediction(ticker: string, price: number, ta: TAIndicators): HourlyPrediction {
+export function computeHourlyPrediction(
+  ticker: string,
+  price: number,
+  ta: TAIndicators,
+  session?: { isOpeningHalfHour: boolean; isClosingHalfHour: boolean; minutesToClose: number; dayOfWeek: number },
+): HourlyPrediction {
   let bullScore = 0, bearScore = 0;
   const reasoning: string[] = [];
 
@@ -709,6 +732,26 @@ export function computeHourlyPrediction(ticker: string, price: number, ta: TAInd
 
   const priceVsEma = price > ta.ema[20] ? 15 : -15;
   if (priceVsEma > 0) bullScore += priceVsEma; else bearScore += Math.abs(priceVsEma);
+
+  // Session-aware adjustments (real-time, no fake data)
+  if (session) {
+    if (session.isOpeningHalfHour) {
+      reasoning.push('Opening half-hour — high volatility, waiting for confirmation');
+    }
+    if (session.isClosingHalfHour) {
+      reasoning.push('Closing half-hour — institutional squaring, expect mean reversion');
+      if (bullScore > bearScore) bearScore += 10;
+      else bullScore += 10;
+    }
+    if (session.dayOfWeek === 1) {
+      reasoning.push('Monday — gap-fill day, trend often reverses from Friday close');
+      bearScore += 5;
+    }
+    if (session.dayOfWeek === 5) {
+      reasoning.push('Friday — profit booking before weekend');
+      if (bullScore > bearScore) bearScore += 8;
+    }
+  }
 
   const total = bullScore + bearScore || 1;
   const dominance = Math.max(bullScore, bearScore) / total;

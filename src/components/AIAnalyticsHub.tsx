@@ -13,6 +13,9 @@ const NEWS_SOURCES = ['Bloomberg', 'Reuters', 'CNBC', 'Financial Times', 'WSJ', 
 
 import { INTERNATIONAL_TICKERS, ALL_TICKERS, getTickerName } from '@/lib/marketConfig';
 import { addNewsEvents, getNewsFeed, classifySentiment } from '@/lib/newsStore';
+import { getMarketSession, getSessionTradingSignal, getDayOfWeekSignal, computeOvernightGap, interpretOvernightGap } from '@/lib/marketSession';
+import { classifyRegime, getRegimeRecommendation } from '@/lib/regimeClassifier';
+import { computePriceActionFeatures, computeVolumeFeatures } from '@/lib/featureEngineering';
 
 const PREDICTION_TICKERS = ALL_TICKERS.map(t => ({
   ticker: t,
@@ -94,7 +97,7 @@ const PREDICTION_INTERVAL = 60000;
 export default function AIAnalyticsHub({ marketMode }: { marketMode: 'INDIAN' | 'INTERNATIONAL' }) {
   const { stocks, indices, connectionStatus, getHistory, historyLoading } = useMarketData();
   const isLive = connectionStatus !== 'disconnected';
-  const [activeModule, setActiveModule] = useState<'NEWS' | 'PREDICTIONS' | 'TRACK' | 'GEMS' | 'SIGNALS' | 'LEARNING'>('PREDICTIONS');
+  const [activeModule, setActiveModule] = useState<'NEWS' | 'PREDICTIONS' | 'TRACK' | 'GEMS' | 'SIGNALS' | 'SESSION' | 'LEARNING'>('PREDICTIONS');
   const [horizonFilter, setHorizonFilter] = useState<'SHORT' | 'LONG'>('SHORT');
   const [newsFeed, setNewsFeed] = useState<NewsItem[]>([]);
   const [predictions, setPredictions] = useState<(PredictionScore & { name: string; timeframe: string; probability: number })[]>([]);
@@ -108,6 +111,8 @@ export default function AIAnalyticsHub({ marketMode }: { marketMode: 'INDIAN' | 
   const [lastUpdated, setLastUpdated] = useState('');
   const [accuracyHistory, setAccuracyHistory] = useState<TrackPrediction[]>([]);
   const [mlModels, setMlModels] = useState<Record<string, MLModel>>({});
+  const sessionState = useMemo(() => getMarketSession(), []);
+  const sessionSignal = useMemo(() => getSessionTradingSignal(sessionState), [sessionState]);
   const usedNewsRef = useRef<Set<string>>(new Set());
   const newsFeedRef = useRef(newsFeed);
   const lastPredictTimeRef = useRef(0);
@@ -318,7 +323,12 @@ export default function AIAnalyticsHub({ marketMode }: { marketMode: 'INDIAN' | 
     for (const [ticker, ta] of Object.entries(newTaMap)) {
       const price = priceMap[ticker]?.price;
       if (price && price > 0) {
-        newDailyWeekly[ticker] = computeDailyWeeklyPrediction(ticker, price, ta);
+        newDailyWeekly[ticker] = computeDailyWeeklyPrediction(ticker, price, ta, {
+          isClosingHalfHour: sessionState.isClosingHalfHour,
+          minutesToClose: sessionState.minutesToClose,
+          dayOfWeek: sessionState.dayOfWeek,
+          sessionLabel: sessionState.sessionLabel,
+        });
       }
     }
     setDailyWeeklyMap(newDailyWeekly);
@@ -390,7 +400,12 @@ export default function AIAnalyticsHub({ marketMode }: { marketMode: 'INDIAN' | 
     for (const [ticker, ta] of Object.entries(newTaMap)) {
       const price = priceMap[ticker]?.price;
       if (!price || price <= 0 || storeRecords.some(r => r.ticker === ticker && r.predictionType === 'HOURLY')) continue;
-      const hp = computeHourlyPrediction(ticker, price, ta);
+      const hp = computeHourlyPrediction(ticker, price, ta, {
+        isOpeningHalfHour: sessionState.isOpeningHalfHour,
+        isClosingHalfHour: sessionState.isClosingHalfHour,
+        minutesToClose: sessionState.minutesToClose,
+        dayOfWeek: sessionState.dayOfWeek,
+      });
       storeRecords.push({
         ticker, name: priceMap[ticker]?.name || ticker, source: 'AI_QUANT',
         predictionType: 'HOURLY',
@@ -597,6 +612,7 @@ export default function AIAnalyticsHub({ marketMode }: { marketMode: 'INDIAN' | 
         </div>
         <div className="flex bg-slate-950 p-1 border border-slate-800 rounded-xl gap-0.5 flex-wrap">
           {([
+            { key: 'SESSION', label: '⏰ Session' },
             { key: 'NEWS', label: '📰 News' },
             { key: 'PREDICTIONS', label: '🔮 Predictions' },
             { key: 'TRACK', label: '📊 Track Record' },
@@ -611,6 +627,17 @@ export default function AIAnalyticsHub({ marketMode }: { marketMode: 'INDIAN' | 
           ))}
         </div>
       </div>
+
+      {/* SESSION SIGNALS */}
+      {activeModule === 'SESSION' && (
+        <SessionSignalsTab
+          stocks={stocks}
+          taData={taData}
+          historyCache={getHistory}
+          sessionState={sessionState}
+          sessionSignal={sessionSignal}
+        />
+      )}
 
       {/* NEWS DESK */}
       {activeModule === 'NEWS' && (
@@ -1361,4 +1388,155 @@ function detectRegime(ta: TAIndicators): string {
   if (ta.adx < 20 && ta.bollinger.width < 4) return 'RANGING';
   if (ta.adx > 30 && ta.bollinger.width > 6) return 'BREAKOUT';
   return 'RANGING';
+}
+
+function SessionSignalsTab({
+  stocks, taData, historyCache, sessionState, sessionSignal,
+}: {
+  stocks: Record<string, QuoteData>; taData: Record<string, TAIndicators>;
+  historyCache: (t: string) => OHLC[] | undefined;
+  sessionState: ReturnType<typeof getMarketSession>;
+  sessionSignal: ReturnType<typeof getSessionTradingSignal>;
+}) {
+  const dayName = ['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'][sessionState.dayOfWeek];
+  const daySignal = getDayOfWeekSignal(sessionState.dayOfWeek);
+  const sessionColors: Record<string, string> = {
+    PRE_MARKET: 'text-blue-400 bg-blue-950/30 border-blue-900/40',
+    OPENING: 'text-yellow-400 bg-yellow-950/30 border-yellow-900/40',
+    MIDDAY: 'text-emerald-400 bg-emerald-950/30 border-emerald-900/40',
+    CLOSING: 'text-red-400 bg-red-950/30 border-red-900/40',
+    POST_MARKET: 'text-slate-400 bg-slate-950/30 border-slate-900/40',
+  };
+  const signalColors: Record<string, string> = {
+    BUY: 'text-emerald-400 border-emerald-900/40 bg-emerald-950/20',
+    SELL: 'text-red-400 border-red-900/40 bg-red-950/20',
+    HOLD: 'text-yellow-400 border-yellow-900/40 bg-yellow-950/20',
+  };
+
+  const isMarketOpen = sessionState.session !== 'PRE_MARKET' && sessionState.session !== 'POST_MARKET';
+
+  return (
+    <div className="space-y-3 animate-fade-in">
+      {/* Current session status */}
+      <div className="border border-slate-800 bg-slate-900/20 rounded-2xl p-5">
+        <div className="text-[9px] uppercase font-bold text-slate-500 tracking-widest font-mono mb-4">⏰ Live Market Session</div>
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-[8px] font-mono">
+          <div className="bg-slate-950/40 rounded-lg p-2.5 border border-slate-800/40 text-center">
+            <span className="text-slate-500 block">Session</span>
+            <span className={`inline-block mt-1 text-[9px] font-bold px-2 py-0.5 rounded-full border ${sessionColors[sessionState.session] || 'text-slate-400'}`}>{sessionState.session.replace('_', ' ')}</span>
+          </div>
+          <div className="bg-slate-950/40 rounded-lg p-2.5 border border-slate-800/40 text-center">
+            <span className="text-slate-500 block">Day</span>
+            <span className="text-white font-bold text-xs block mt-1">{dayName}</span>
+          </div>
+          <div className="bg-slate-950/40 rounded-lg p-2.5 border border-slate-800/40 text-center">
+            <span className="text-slate-500 block">Min Since Open</span>
+            <span className="text-white font-bold text-xs block mt-1">{sessionState.minutesSinceOpen}</span>
+          </div>
+          <div className="bg-slate-950/40 rounded-lg p-2.5 border border-slate-800/40 text-center">
+            <span className="text-slate-500 block">Min To Close</span>
+            <span className="text-white font-bold text-xs block mt-1">{isMarketOpen ? sessionState.minutesToClose : '—'}</span>
+          </div>
+        </div>
+        {sessionState.isOpeningHalfHour && (
+          <div className="mt-3 p-2 bg-yellow-950/20 border border-yellow-900/30 rounded-lg text-[8px] font-mono text-yellow-400">⚡ Opening half-hour — high volatility, wait for first 30-min candle to confirm direction</div>
+        )}
+        {sessionState.isClosingHalfHour && (
+          <div className="mt-3 p-2 bg-red-950/20 border border-red-900/30 rounded-lg text-[8px] font-mono text-red-400">⚠️ Closing half-hour — institutional squaring, avoid new entries, tighten stops</div>
+        )}
+        {!isMarketOpen && (
+          <div className="mt-3 p-2 bg-blue-950/20 border border-blue-900/30 rounded-lg text-[8px] font-mono text-blue-400">🔒 Market closed — all predictions anchored to last closing price</div>
+        )}
+      </div>
+
+      {/* Session-based trading signal */}
+      <div className="border border-slate-800 bg-slate-900/20 rounded-2xl p-5">
+        <div className="text-[9px] uppercase font-bold text-slate-500 tracking-widest font-mono mb-4">🎯 Session Trading Signal</div>
+        <div className="flex items-center gap-4 mb-3">
+          <span className={`text-lg font-bold font-mono px-3 py-1 rounded-lg border ${signalColors[sessionSignal.type] || 'text-slate-400 border-slate-800'}`}>
+            {sessionSignal.type === 'BUY' ? '📈' : sessionSignal.type === 'SELL' ? '📉' : '⏸️'} {sessionSignal.type}
+          </span>
+          <div className="flex-1">
+            <div className="text-[9px] font-mono text-slate-400">{sessionSignal.reason}</div>
+            <div className="flex items-center gap-2 mt-1">
+              <span className="text-[8px] text-slate-500">Confidence</span>
+              <div className="flex-1 bg-slate-800 rounded-full h-1.5 max-w-[120px]">
+                <div className="h-full rounded-full bg-emerald-500 transition-all" style={{ width: `${sessionSignal.confidence}%` }} />
+              </div>
+              <span className="text-[9px] text-white font-bold">{sessionSignal.confidence}%</span>
+            </div>
+          </div>
+        </div>
+        {daySignal && (
+          <div className="flex items-center gap-2 text-[8px] font-mono text-slate-400 bg-slate-950/40 p-2 rounded-lg border border-slate-800/40">
+            <span className="text-slate-500">{dayName}:</span>
+            <span>{daySignal.reason}</span>
+          </div>
+        )}
+      </div>
+
+      {/* Market regime overview from active tickers */}
+      {Object.keys(taData).length > 0 && (
+        <div className="border border-slate-800 bg-slate-900/20 rounded-2xl p-5">
+          <div className="text-[9px] uppercase font-bold text-slate-500 tracking-widest font-mono mb-4">🌡️ Live Regime Map</div>
+          <div className="space-y-1.5 max-h-[240px] overflow-y-auto pr-1 custom-scrollbar">
+            {Object.entries(taData).slice(0, 20).map(([ticker, ta]) => {
+              const regime = classifyRegime(ta, historyCache(ticker) || [], sessionState.session);
+              const regimeColors: Record<string, string> = {
+                HIGH_VOL_BULL: 'text-emerald-400', LOW_VOL_BULL: 'text-green-400',
+                HIGH_VOL_BEAR: 'text-red-400', LOW_VOL_BEAR: 'text-orange-400',
+                RANGING: 'text-yellow-400', BREAKOUT: 'text-purple-400', PANIC: 'text-pink-400',
+              };
+              const stock = stocks[ticker];
+              return (
+                <div key={ticker} className="flex items-center gap-2 text-[8px] font-mono bg-slate-950/30 rounded-lg p-2 border border-slate-800/30">
+                  <span className="text-white font-bold w-16">{ticker}</span>
+                  <span className={`font-bold ${regimeColors[regime.regime] || 'text-slate-400'}`}>{regime.regime.replace(/_/g, ' ')}</span>
+                  <span className="text-slate-500">{regime.volatilityLevel} vol</span>
+                  <span className="text-slate-600 flex-1 truncate">{regime.description}</span>
+                  <span className={`text-[7px] px-1.5 py-0.5 rounded border ${regime.regimeConfidence > 60 ? 'text-emerald-500 border-emerald-900/30 bg-emerald-950/20' : 'text-yellow-500 border-yellow-900/30 bg-yellow-950/20'}`}>{regime.regimeConfidence}%</span>
+                  {stock?.price && <span className="text-slate-400">${stock.price.toFixed(2)}</span>}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* Day-of-week stats & recommendations */}
+      <div className="border border-slate-800 bg-slate-900/20 rounded-2xl p-5">
+        <div className="text-[9px] uppercase font-bold text-slate-500 tracking-widest font-mono mb-4">📅 Weekly Session Guide</div>
+        <div className="grid grid-cols-5 gap-2 text-[7px] font-mono">
+          {['Mon','Tue','Wed','Thu','Fri'].map((d, i) => {
+            const isToday = sessionState.dayOfWeek === i + 1;
+            const sig = getDayOfWeekSignal(i + 1);
+            return (
+              <div key={d} className={`rounded-lg p-2 border text-center ${isToday ? 'bg-emerald-950/20 border-emerald-900/40' : 'bg-slate-950/30 border-slate-800/30'}`}>
+                <div className={`font-bold ${isToday ? 'text-emerald-400' : 'text-slate-500'}`}>{d}</div>
+                {sig && (
+                  <>
+                    <div className={`mt-1 font-bold ${sig.type === 'BUY' ? 'text-emerald-500' : sig.type === 'SELL' ? 'text-red-500' : 'text-yellow-500'}`}>{sig.type}</div>
+                    <div className="text-slate-600 mt-0.5">{sig.confidence}%</div>
+                  </>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Regime recommendations */}
+      <div className="border border-slate-800 bg-slate-900/20 rounded-2xl p-5">
+        <div className="text-[9px] uppercase font-bold text-slate-500 tracking-widest font-mono mb-4">📋 Regime Playbook</div>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[7px] font-mono">
+          {(['HIGH_VOL_BULL','LOW_VOL_BULL','RANGING','BREAKOUT','PANIC','HIGH_VOL_BEAR','LOW_VOL_BEAR'] as const).map(r => (
+            <div key={r} className="bg-slate-950/30 rounded-lg p-2 border border-slate-800/30 flex justify-between items-center">
+              <span className="text-slate-400">{r.replace(/_/g, ' ')}</span>
+              <span className="text-slate-500">{getRegimeRecommendation(r)}</span>
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
 }
