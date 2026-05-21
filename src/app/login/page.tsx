@@ -3,8 +3,8 @@ import React, { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { loginWithSupabase, createSessionCookie, logActivity } from '@/lib/sessionManager';
 
-const ADMIN_EMAIL = 'zn4.editz@gmail.com';
-const ADMIN_PASSWORD = 'admin@safwan';
+const ADMIN_EMAIL = process.env.NEXT_PUBLIC_ADMIN_EMAIL || 'admin@ai-trader.com';
+const ADMIN_PASSWORD = process.env.NEXT_PUBLIC_ADMIN_PASSWORD || 'admin@123';
 
 export default function LoginPage() {
   const [email, setEmail] = useState('');

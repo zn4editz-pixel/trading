@@ -85,20 +85,21 @@ export default function TradingChart() {
   }, [getHistory, selectedTicker, timeframe]);
 
   function toChartCandles(hist: OHLC[]): ChartCandle[] {
-    const today = new Date(); today.setHours(0, 0, 0, 0);
-    return hist.map((c, i) => {
-      const d = new Date(today);
-      d.setDate(d.getDate() - (hist.length - i));
-      while (d.getDay() === 0 || d.getDay() === 6) d.setDate(d.getDate() + 1);
-      return { time: (Math.floor(d.getTime() / 1000)) as Time, open: c.open, high: c.high, low: c.low, close: c.close, volume: c.volume };
-    });
+    const seen = new Set<number>();
+    const out: ChartCandle[] = [];
+    for (const c of hist) {
+      if (c.date == null) continue;
+      if (seen.has(c.date)) continue;
+      seen.add(c.date);
+      out.push({ time: c.date as Time, open: c.open, high: c.high, low: c.low, close: c.close, volume: c.volume });
+    }
+    return out;
   }
 
   const latestCandle = useMemo(() => {
     if (candles.length === 0 || !quoteData?.price) return null;
     const last = candles[candles.length - 1];
-    const todayTime = Math.floor(Date.now() / 1000) as Time;
-    return { time: todayTime, open: quoteData.open || last.close, high: Math.max(quoteData.high || last.high, quoteData.price), low: Math.min(quoteData.low || last.low, quoteData.price), close: quoteData.price, volume: quoteData.volume || last.volume };
+    return { time: last.time, open: quoteData.open || last.close, high: Math.max(quoteData.high || last.high, quoteData.price), low: Math.min(quoteData.low || last.low, quoteData.price), close: quoteData.price, volume: quoteData.volume || last.volume };
   }, [candles, quoteData]);
 
   useEffect(() => {
@@ -144,7 +145,17 @@ export default function TradingChart() {
 
   useEffect(() => {
     if (!candleSeriesRef.current || candles.length === 0) return;
-    const allCandles = latestCandle ? [...candles.slice(0, -1), latestCandle] : candles;
+    let allCandles: ChartCandle[];
+    if (latestCandle) {
+      const last = candles[candles.length - 1];
+      if (last.time === latestCandle.time) {
+        allCandles = [...candles.slice(0, -1), latestCandle];
+      } else {
+        allCandles = [...candles, latestCandle];
+      }
+    } else {
+      allCandles = candles;
+    }
     candleSeriesRef.current.setData(allCandles);
     if (volumeSeriesRef.current) volumeSeriesRef.current.setData(allCandles.map(c => ({ time: c.time, value: c.volume, color: c.close >= c.open ? '#22c55e33' : '#ef444433' })));
     if (allCandles.length >= 50) {

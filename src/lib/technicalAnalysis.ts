@@ -1,4 +1,4 @@
-export interface OHLC { open: number; high: number; low: number; close: number; volume: number; }
+export interface OHLC { date?: number; open: number; high: number; low: number; close: number; volume: number; }
 
 export interface TAIndicators {
   rsi: number;

@@ -27,7 +27,7 @@ export async function GET(request: Request) {
     const result = await yahooFinance.chart(symbol, {
       period1,
       period2: now,
-      interval: yahooInterval as any,
+      interval: yahooInterval as "1m" | "2m" | "5m" | "15m" | "30m" | "60m" | "90m" | "1h" | "1d" | "5d" | "1wk" | "1mo" | "3mo",
       return: 'array',
     });
 
@@ -35,6 +35,7 @@ export async function GET(request: Request) {
     for (const q of result.quotes) {
       if (q.open != null && q.high != null && q.low != null && q.close != null && q.volume != null) {
         candles.push({
+          date: Math.floor(q.date.getTime() / 1000),
           open: q.open,
           high: q.high,
           low: q.low,

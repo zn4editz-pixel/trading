@@ -115,7 +115,7 @@ const supabaseAdapter: StorageAdapter = {
           strongest_indicators: (row.strongestIndicators as string[]) || [],
           conflicting_indicators: (row.conflictingIndicators as string[]) || [],
         }));
-        (async () => { try { await (supabase.from('predictions') as any).upsert(toInsert); } catch {} })();
+        (async () => { try { await supabase.from('predictions').upsert(toInsert as any); } catch {} })();
       }
     } catch { /* async fire-and-forget */ }
   },
@@ -149,10 +149,12 @@ export async function initializeDatabase(): Promise<void> {
       const supabase = getSupabase();
       // Verify connection
       const { error } = await supabase.from('ai_knowledge').select('id').limit(1);
-      if (error && error.code === '42P01') {
-        logWarn('Storage', 'Tables not yet created. Run supabase-migration.sql in Supabase dashboard SQL editor.');
-      } else if (error) {
-        logError('Storage', 'Supabase connection error', error.message);
+      if (error) {
+        if (error.code === '42P01' || (error.message && error.message.includes('Could not find the table'))) {
+          logWarn('Storage', 'Tables not yet created. Run supabase-migration.sql in Supabase dashboard SQL editor.');
+        } else {
+          logWarn('Storage', 'Supabase not available, falling back to localStorage');
+        }
       } else {
         logInfo('Storage', 'Supabase connected successfully');
       }

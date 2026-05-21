@@ -14,11 +14,11 @@ async function fetchYahooFinanceNews(): Promise<{ headline: string; source: stri
     if (!res.ok) return null;
     const data = await res.json();
     if (!data?.main || !Array.isArray(data.main)) return null;
-    return data.main.slice(0, 20).map((item: any) => ({
-      headline: item.title || '',
-      source: item.provider?.displayName || item.publisher || 'Yahoo Finance',
-      tickers: (item.relatedTickers || []).map((t: string) => t.replace('.NS', '')).filter((t: string) => ALL_TICKERS.includes(t)),
-      url: item.clickThroughUrl?.url || item.link || undefined,
+    return data.main.slice(0, 20).map((item: Record<string, unknown>) => ({
+      headline: (item.title as string) || '',
+      source: ((item.provider as Record<string, unknown>)?.displayName as string) || (item.publisher as string) || 'Yahoo Finance',
+      tickers: ((item.relatedTickers as string[]) || []).map((t: string) => t.replace('.NS', '')).filter((t: string) => ALL_TICKERS.includes(t)),
+      url: ((item.clickThroughUrl as Record<string, unknown>)?.url as string) || (item.link as string) || undefined,
     })).filter((item: { headline: string }) => item.headline.length > 10);
   } catch {
     return null;
