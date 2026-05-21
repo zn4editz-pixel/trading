@@ -35,7 +35,7 @@ export async function proxy(request: NextRequest) {
         }
       );
       const { data: { user } } = await supabase.auth.getUser();
-      authenticated = user?.email === process.env.ADMIN_EMAIL;
+      authenticated = user?.email === process.env.NEXT_PUBLIC_ADMIN_EMAIL;
     } catch { /* fallback to cookie auth */ }
   }
 
