@@ -65,7 +65,11 @@ export default function AITrustEngine() {
 
   useEffect(() => {
     const doResolve = () => {
-      resolvePending(stocksRef.current as Record<string, { price: number }>);
+      const priceMap: Record<string, { price: number }> = {};
+      for (const [t, s] of Object.entries(stocksRef.current)) {
+        if (s?.price > 0) priceMap[t] = { price: s.price };
+      }
+      resolvePending(priceMap);
       setPredictions(getAllPredictions());
       setMetrics(computeTrustMetrics());
     };
@@ -147,7 +151,7 @@ export default function AITrustEngine() {
         </div>
         <div className="flex items-center gap-2">
           <span className="text-[8px] text-slate-600 font-mono">{predictions.length} total predictions</span>
-          <button onClick={() => { resolvePending(stocks as Record<string, { price: number }>); setPredictions(getAllPredictions()); setMetrics(computeTrustMetrics()); }}
+          <button onClick={() => { const m: Record<string, { price: number }> = {}; for (const [t, s] of Object.entries(stocks)) { if (s?.price > 0) m[t] = { price: s.price }; } resolvePending(m); setPredictions(getAllPredictions()); setMetrics(computeTrustMetrics()); }}
             className="text-[9px] font-mono text-emerald-400 bg-emerald-950/30 border border-emerald-900/40 px-2 py-1 rounded-lg hover:bg-emerald-950/50 transition-all">
             ↻ Resolve Now
           </button>
@@ -234,20 +238,22 @@ export default function AITrustEngine() {
       )}
 
       {/* Tab bar */}
-      <div className="flex bg-slate-950 p-1 border border-slate-800 rounded-xl gap-0.5 flex-wrap">
-        {([
-          { key: 'OVERVIEW', label: '📊 Overview' },
-          { key: 'HISTORY', label: '📜 History' },
-          { key: 'CALIBRATION', label: '📐 Calibration' },
-          { key: 'ANALYSIS', label: '🔬 Analysis' },
-          { key: 'SECTORS', label: '🏢 Sectors' },
-          { key: 'LEARNING', label: '🧠 Learning' },
-        ] as const).map(tab => (
-          <button key={tab.key} onClick={() => setActiveTab(tab.key)}
-            className={`px-3 py-1.5 text-[10px] font-bold rounded-lg transition-all duration-200 ${activeTab === tab.key ? 'bg-slate-800 text-emerald-400 border border-slate-700 font-mono shadow-lg' : 'text-slate-500 hover:text-slate-300 hover:bg-slate-800/30'}`}>
-            {tab.label}
-          </button>
-        ))}
+      <div className="overflow-x-auto custom-scrollbar -mx-1 px-1">
+        <div className="flex bg-slate-950 p-1 border border-slate-800 rounded-xl gap-0.5 min-w-max">
+          {([
+            { key: 'OVERVIEW', label: '📊 Overview' },
+            { key: 'HISTORY', label: '📜 History' },
+            { key: 'CALIBRATION', label: '📐 Calibration' },
+            { key: 'ANALYSIS', label: '🔬 Analysis' },
+            { key: 'SECTORS', label: '🏢 Sectors' },
+            { key: 'LEARNING', label: '🧠 Learning' },
+          ] as const).map(tab => (
+            <button key={tab.key} onClick={() => setActiveTab(tab.key)}
+              className={`px-3 py-1.5 text-[10px] font-bold rounded-lg transition-all duration-200 whitespace-nowrap ${activeTab === tab.key ? 'bg-slate-800 text-emerald-400 border border-slate-700 font-mono shadow-lg' : 'text-slate-500 hover:text-slate-300 hover:bg-slate-800/30'}`}>
+              {tab.label}
+            </button>
+          ))}
+        </div>
       </div>
 
       {/* OVERVIEW */}

@@ -1,7 +1,7 @@
 'use client';
 import React, { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
-import { loginWithSupabase, createSessionCookie, logActivity } from '@/lib/sessionManager';
+import { loginWithSupabase, createSessionCookie, logActivity, validateGuestCode, useGuestCode } from '@/lib/sessionManager';
 
 const ADMIN_EMAIL = process.env.NEXT_PUBLIC_ADMIN_EMAIL || 'admin@ai-trader.com';
 const ADMIN_PASSWORD = process.env.NEXT_PUBLIC_ADMIN_PASSWORD || 'admin@123';
@@ -15,6 +15,8 @@ export default function LoginPage() {
   const [showForgot, setShowForgot] = useState(false);
   const [resetEmail, setResetEmail] = useState('');
   const [resetSent, setResetSent] = useState(false);
+  const [guestCode, setGuestCode] = useState('');
+  const [showGuest, setShowGuest] = useState(false);
   const router = useRouter();
 
   useEffect(() => {
@@ -26,7 +28,6 @@ export default function LoginPage() {
     setLoading(true);
     setErr(null);
 
-    // Always validate against hardcoded admin credentials first
     if (email !== ADMIN_EMAIL || password !== ADMIN_PASSWORD) {
       setErr('Access denied. Only the master administrator can enter.');
       setLoading(false);
@@ -35,7 +36,7 @@ export default function LoginPage() {
 
     if (demoMode) {
       setLoading(false);
-      const session = { email, loginTime: Date.now(), expiresAt: Date.now() + 4 * 60 * 60 * 1000 };
+      const session = { email, loginTime: Date.now(), expiresAt: Date.now() + 4 * 60 * 60 * 1000, role: 'admin' as const };
       createSessionCookie(session);
       logActivity('login', 'Admin login via demo mode');
       router.push('/dashboard');
@@ -58,6 +59,18 @@ export default function LoginPage() {
     }
   };
 
+  const handleGuestLogin = () => {
+    const trimmed = guestCode.trim().toUpperCase();
+    if (!trimmed) { setErr('Enter your access code.'); return; }
+    const guest = validateGuestCode(trimmed);
+    if (!guest) { setErr('Invalid or expired access code. Contact the admin.'); return; }
+    useGuestCode(trimmed);
+    createSessionCookie({ email: `guest:${guest.label}`, loginTime: Date.now(), expiresAt: guest.expiresAt, role: 'guest' });
+    logActivity('guest_login', `Guest ${guest.label} via code ${trimmed}`);
+    router.push('/dashboard');
+    router.refresh();
+  };
+
   const handleForgotPassword = async () => {
     if (!resetEmail) return;
     try {
@@ -77,7 +90,6 @@ export default function LoginPage() {
 
   return (
     <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-slate-950 via-slate-900 to-slate-950 relative overflow-hidden">
-      {/* Subtle grid overlay */}
       <div className="absolute inset-0 bg-[url('data:image/svg+xml;base64,PHN2ZyB3aWR0aD0iNDAiIGhlaWdodD0iNDAiIHZpZXdCb3g9IjAgMCA0MCA0MCIgeG1sbnM9Imh0dHA6Ly93d3cudzMub3JnLzIwMDAvc3ZnIj48cGF0aCBkPSJNMCAwaDQwdjQwSDB6IiBmaWxsPSJub25lIiBzdHJva2U9InJnYmEoMjU1LDI1NSwyNTUsMC4wMykiIHN0cm9rZS13aWR0aD0iMSIvPjwvc3ZnPg==')] opacity-30" />
 
       <div className="relative z-10 w-full max-w-md px-4">
@@ -100,62 +112,105 @@ export default function LoginPage() {
             )}
           </div>
 
-          {/* Login Form */}
-          <form onSubmit={handleSubmit} className="space-y-4">
-            <div>
-              <label className="text-[9px] font-mono text-slate-500 uppercase tracking-wider block mb-1.5">Email</label>
-              <input type="email" value={email} onChange={e => setEmail(e.target.value)}
-                placeholder="admin@example.com"
-                className="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-3 text-xs font-mono text-white placeholder-slate-700 focus:outline-none focus:border-emerald-500/50 focus:ring-1 focus:ring-emerald-500/20 transition-all"
-                required />
-            </div>
-            <div>
-              <label className="text-[9px] font-mono text-slate-500 uppercase tracking-wider block mb-1.5">Password</label>
-              <input type="password" value={password} onChange={e => setPassword(e.target.value)}
-                placeholder="••••••••"
-                className="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-3 text-xs font-mono text-white placeholder-slate-700 focus:outline-none focus:border-emerald-500/50 focus:ring-1 focus:ring-emerald-500/20 transition-all"
-                required />
-            </div>
-
-            {err && (
-              <div className="bg-red-950/30 border border-red-800/40 rounded-xl p-3 text-[10px] font-mono text-red-400 text-center">
-                {err}
-              </div>
-            )}
-
-            <button type="submit" disabled={loading}
-              className="w-full bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 disabled:cursor-not-allowed text-white text-xs font-bold font-mono py-3 rounded-xl transition-all duration-200 shadow-lg shadow-emerald-900/30 hover:shadow-emerald-900/50">
-              {loading ? 'Authenticating...' : 'Access Terminal'}
+          {/* Tabs: Admin / Guest */}
+          <div className="flex bg-slate-950 p-0.5 border border-slate-800 rounded-xl mb-6">
+            <button onClick={() => { setShowGuest(false); setErr(null); }}
+              className={`flex-1 py-1.5 text-[9px] font-bold font-mono rounded-lg transition-all ${!showGuest ? 'bg-slate-800 text-white border border-slate-700' : 'text-slate-500 hover:text-slate-300'}`}>
+              🔐 Admin
             </button>
-          </form>
+            <button onClick={() => { setShowGuest(true); setErr(null); }}
+              className={`flex-1 py-1.5 text-[9px] font-bold font-mono rounded-lg transition-all ${showGuest ? 'bg-slate-800 text-white border border-slate-700' : 'text-slate-500 hover:text-slate-300'}`}>
+              🎟 Guest Access
+            </button>
+          </div>
 
-          {/* Forgot Password */}
-          <div className="mt-4 text-center">
-            {!showForgot ? (
-              <button onClick={() => setShowForgot(true)} className="text-[9px] font-mono text-slate-600 hover:text-slate-400 transition-all">
-                Forgot access credentials?
-              </button>
-            ) : (
-              <div className="space-y-2">
-                <input type="email" value={resetEmail} onChange={e => setResetEmail(e.target.value)}
-                  placeholder="Enter your email"
-                  className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-[10px] font-mono text-white placeholder-slate-700 focus:outline-none focus:border-emerald-500/50" />
-                <div className="flex gap-2">
-                  <button onClick={handleForgotPassword}
-                    className="flex-1 bg-slate-800 hover:bg-slate-700 text-[9px] font-mono text-white py-2 rounded-lg transition-all">
-                    Send Reset
-                  </button>
-                  <button onClick={() => setShowForgot(false)}
-                    className="px-3 bg-slate-800 hover:bg-slate-700 text-[9px] font-mono text-slate-400 py-2 rounded-lg transition-all">
-                    Back
-                  </button>
+          {!showGuest ? (
+            <>
+              <form onSubmit={handleSubmit} className="space-y-4">
+                <div>
+                  <label className="text-[9px] font-mono text-slate-500 uppercase tracking-wider block mb-1.5">Email</label>
+                  <input type="email" value={email} onChange={e => setEmail(e.target.value)}
+                    placeholder="admin@example.com"
+                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-3 text-xs font-mono text-white placeholder-slate-700 focus:outline-none focus:border-emerald-500/50 focus:ring-1 focus:ring-emerald-500/20 transition-all"
+                    required />
                 </div>
-                {resetSent && (
-                  <div className="text-[9px] font-mono text-emerald-500">Reset link sent if email exists</div>
+                <div>
+                  <label className="text-[9px] font-mono text-slate-500 uppercase tracking-wider block mb-1.5">Password</label>
+                  <input type="password" value={password} onChange={e => setPassword(e.target.value)}
+                    placeholder="••••••••"
+                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-3 text-xs font-mono text-white placeholder-slate-700 focus:outline-none focus:border-emerald-500/50 focus:ring-1 focus:ring-emerald-500/20 transition-all"
+                    required />
+                </div>
+
+                {err && (
+                  <div className="bg-red-950/30 border border-red-800/40 rounded-xl p-3 text-[10px] font-mono text-red-400 text-center">{err}</div>
+                )}
+
+                <button type="submit" disabled={loading}
+                  className="w-full bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 disabled:cursor-not-allowed text-white text-xs font-bold font-mono py-3 rounded-xl transition-all duration-200 shadow-lg shadow-emerald-900/30 hover:shadow-emerald-900/50">
+                  {loading ? 'Authenticating...' : 'Access Terminal'}
+                </button>
+              </form>
+
+              <div className="mt-4 text-center">
+                {!showForgot ? (
+                  <button onClick={() => setShowForgot(true)} className="text-[9px] font-mono text-slate-600 hover:text-slate-400 transition-all">
+                    Forgot access credentials?
+                  </button>
+                ) : (
+                  <div className="space-y-2">
+                    <input type="email" value={resetEmail} onChange={e => setResetEmail(e.target.value)}
+                      placeholder="Enter your email"
+                      className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-[10px] font-mono text-white placeholder-slate-700 focus:outline-none focus:border-emerald-500/50" />
+                    <div className="flex gap-2">
+                      <button onClick={handleForgotPassword}
+                        className="flex-1 bg-slate-800 hover:bg-slate-700 text-[9px] font-mono text-white py-2 rounded-lg transition-all">
+                        Send Reset
+                      </button>
+                      <button onClick={() => setShowForgot(false)}
+                        className="px-3 bg-slate-800 hover:bg-slate-700 text-[9px] font-mono text-slate-400 py-2 rounded-lg transition-all">
+                        Back
+                      </button>
+                    </div>
+                    {resetSent && (
+                      <div className="text-[9px] font-mono text-emerald-500">Reset link sent if email exists</div>
+                    )}
+                  </div>
                 )}
               </div>
-            )}
-          </div>
+            </>
+          ) : (
+            <div className="space-y-4">
+              <div className="text-center">
+                <div className="text-[10px] font-mono text-slate-400 mb-1">Enter your time-limited access code</div>
+                <div className="text-[7px] font-mono text-slate-600">Provided by the dashboard administrator</div>
+              </div>
+              <div>
+                <label className="text-[9px] font-mono text-slate-500 uppercase tracking-wider block mb-1.5">Access Code</label>
+                <input type="text" value={guestCode} onChange={e => setGuestCode(e.target.value.toUpperCase())}
+                  placeholder="XXXXXXXX"
+                  maxLength={8}
+                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-3 text-xs font-mono text-white placeholder-slate-700 text-center tracking-[0.5em] focus:outline-none focus:border-emerald-500/50 focus:ring-1 focus:ring-emerald-500/20 transition-all uppercase"
+                  required />
+              </div>
+
+              {err && (
+                <div className="bg-red-950/30 border border-red-800/40 rounded-xl p-3 text-[10px] font-mono text-red-400 text-center">{err}</div>
+              )}
+
+              <button onClick={handleGuestLogin} disabled={guestCode.length < 8}
+                className="w-full bg-blue-600 hover:bg-blue-500 disabled:opacity-50 disabled:cursor-not-allowed text-white text-xs font-bold font-mono py-3 rounded-xl transition-all duration-200 shadow-lg shadow-blue-900/30 hover:shadow-blue-900/50">
+                Enter Guest Dashboard
+              </button>
+
+              <div className="text-center pt-2">
+                <button onClick={() => { setShowGuest(false); setGuestCode(''); setErr(null); }}
+                  className="text-[9px] font-mono text-slate-600 hover:text-slate-400 transition-all">
+                  ← Back to admin login
+                </button>
+              </div>
+            </div>
+          )}
 
           <div className="mt-6 pt-4 border-t border-slate-800/60 text-center">
             <div className="text-[7px] font-mono text-slate-700 tracking-wider uppercase">

@@ -4,6 +4,7 @@ import { logInfo, logWarn } from './errorTracker';
 
 const SESSION_KEY = 'admin_auth';
 const ACTIVITY_KEY = 'opencode_activity_log';
+const GUEST_CODES_KEY = 'opencode_guest_codes';
 
 interface ActivityEntry {
   timestamp: number;
@@ -11,14 +12,29 @@ interface ActivityEntry {
   detail?: string;
 }
 
-export function createSessionCookie(session: { email: string; loginTime: number; expiresAt: number }): void {
+export interface GuestCode {
+  code: string;
+  label: string;
+  createdAt: number;
+  expiresAt: number;
+  used: boolean;
+}
+
+export interface SessionData {
+  email: string;
+  loginTime: number;
+  expiresAt: number;
+  role?: 'admin' | 'guest';
+}
+
+export function createSessionCookie(session: SessionData): void {
   if (typeof document === 'undefined') return;
   const cookieValue = encodeURIComponent(JSON.stringify(session));
   const expires = new Date(session.expiresAt).toUTCString();
   document.cookie = `${SESSION_KEY}=${cookieValue}; expires=${expires}; path=/; SameSite=Lax`;
 }
 
-export function getSessionCookie(): { email: string; loginTime: number; expiresAt: number } | null {
+export function getSessionCookie(): SessionData | null {
   if (typeof document === 'undefined') return null;
   try {
     const match = document.cookie.match(new RegExp(`(?:^|;\\s*)${SESSION_KEY}=([^;]*)`));
@@ -30,6 +46,53 @@ export function getSessionCookie(): { email: string; loginTime: number; expiresA
     }
     return session;
   } catch { return null; }
+}
+
+// === Guest Access Code System ===
+export function generateGuestCode(label: string, durationMs: number): GuestCode {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  let code = '';
+  for (let i = 0; i < 8; i++) code += chars[Math.floor(Math.random() * chars.length)];
+  const guest: GuestCode = { code, label, createdAt: Date.now(), expiresAt: Date.now() + durationMs, used: false };
+  const all = getGuestCodes();
+  all.push(guest);
+  try { localStorage.setItem(GUEST_CODES_KEY, JSON.stringify(all)); } catch { /* */ }
+  return guest;
+}
+
+export function getGuestCodes(): GuestCode[] {
+  try {
+    const raw = localStorage.getItem(GUEST_CODES_KEY);
+    return raw ? JSON.parse(raw) : [];
+  } catch { return []; }
+}
+
+export function revokeGuestCode(code: string): void {
+  const all = getGuestCodes().filter(g => g.code !== code);
+  try { localStorage.setItem(GUEST_CODES_KEY, JSON.stringify(all)); } catch { /* */ }
+}
+
+export function validateGuestCode(code: string): GuestCode | null {
+  const all = getGuestCodes();
+  const guest = all.find(g => g.code === code);
+  if (!guest) return null;
+  if (guest.used) return null;
+  if (Date.now() > guest.expiresAt) return null;
+  return guest;
+}
+
+export function useGuestCode(code: string): void {
+  const all = getGuestCodes();
+  const idx = all.findIndex(g => g.code === code);
+  if (idx === -1) return;
+  all[idx].used = true;
+  try { localStorage.setItem(GUEST_CODES_KEY, JSON.stringify(all)); } catch { /* */ }
+}
+
+export function getSessionRole(): 'admin' | 'guest' | null {
+  const cookie = getSessionCookie();
+  if (!cookie) return null;
+  return cookie.role || 'admin';
 }
 
 export function destroySessionCookie(): void {
@@ -136,9 +199,10 @@ const RENEWAL_THRESHOLD_MS = 30 * 60 * 1000;
 export function renewSessionIfNeeded(): void {
   const session = getSessionCookie();
   if (!session) return;
+  if (session.role === 'guest') return;
   const remaining = session.expiresAt - Date.now();
   if (remaining < RENEWAL_THRESHOLD_MS) {
-    const renewed = { email: session.email, loginTime: Date.now(), expiresAt: Date.now() + 4 * 60 * 60 * 1000 };
+    const renewed = { email: session.email, loginTime: Date.now(), expiresAt: Date.now() + 4 * 60 * 60 * 1000, role: 'admin' as const };
     createSessionCookie(renewed);
     logActivity('session_renewed', `Renewed for ${session.email}`);
   }

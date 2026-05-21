@@ -9,6 +9,7 @@ import AIAnalyticsHub from '@/components/AIAnalyticsHub';
 import EndOfDayReport from '@/components/EndOfDayReport';
 import LearningProgress from '@/components/LearningProgress';
 import AISelfLearningLoop from '@/components/AISelfLearningLoop';
+import { getSessionCookie, getSessionRole, generateGuestCode, getGuestCodes, revokeGuestCode } from '@/lib/sessionManager';
 
 const StockMarketList = dynamic(() => import('@/components/StockMarketList'), {
   ssr: false, loading: () => <div className="flex items-center justify-center h-64 text-slate-500 font-mono text-sm animate-pulse">Loading stock data…</div>,
@@ -31,6 +32,7 @@ function WorkspaceView() {
   const { indices, isLive, stocks } = useMarketData();
   const [time, setTime] = useState('');
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [guestTick, setGuestTick] = useState(0);
 
   const view = (searchParams.get('view') as NavView) || 'overview';
 
@@ -42,6 +44,7 @@ function WorkspaceView() {
   useEffect(() => {
     const t = setInterval(() => {
       setTime(new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' }));
+      setGuestTick(prev => prev + 1);
     }, 1000);
     return () => clearInterval(t);
   }, []);
@@ -213,6 +216,11 @@ function WorkspaceView() {
               <LearningProgress />
             </div>
 
+            {/* Share Access Panel */}
+            {getSessionRole() === 'admin' && (
+              <ShareAccessPanel />
+            )}
+
             {/* Sector mini cards */}
             <div className="border border-slate-800 bg-slate-900/20 rounded-xl p-3">
               <div className="text-[7px] font-bold text-slate-500 uppercase tracking-widest font-mono mb-2">Sectors</div>
@@ -252,10 +260,26 @@ function WorkspaceView() {
               </div>
             </div>
             <div className="flex items-center gap-2">
-              <span className={`flex items-center gap-1 text-[8px] font-mono px-2 py-0.5 rounded-full border ${isLive ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20' : 'bg-red-500/10 text-red-400 border-red-500/20'}`}>
-                <span className={`h-1.5 w-1.5 rounded-full ${isLive ? 'bg-emerald-500 animate-pulse' : 'bg-red-500'}`} />
-                {isLive ? 'LIVE' : 'CACHED'}
-              </span>
+              {(() => {
+                const role = getSessionRole();
+                if (role === 'guest') {
+                  const cookie = getSessionCookie();
+                  const remaining = cookie ? Math.max(0, cookie.expiresAt - Date.now()) : 0;
+                  const h = Math.floor(remaining / 3600000);
+                  const m = Math.floor((remaining % 3600000) / 60000);
+                  return (
+                    <span className="flex items-center gap-1 text-[8px] font-mono px-2 py-0.5 rounded-full border bg-blue-500/10 text-blue-400 border-blue-500/20">
+                      🎟 {h > 0 ? `${h}h ${m}m` : `${m}m`} left
+                    </span>
+                  );
+                }
+                return (
+                  <span className={`flex items-center gap-1 text-[8px] font-mono px-2 py-0.5 rounded-full border ${isLive ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20' : 'bg-red-500/10 text-red-400 border-red-500/20'}`}>
+                    <span className={`h-1.5 w-1.5 rounded-full ${isLive ? 'bg-emerald-500 animate-pulse' : 'bg-red-500'}`} />
+                    {isLive ? 'LIVE' : 'CACHED'}
+                  </span>
+                );
+              })()}
             </div>
           </div>
 
@@ -271,6 +295,98 @@ const TradingChartInner = dynamic(() => import('@/components/TradingChart'), {
   ssr: false,
   loading: () => <div className="flex items-center justify-center h-screen text-slate-500 font-mono text-sm animate-pulse">Loading chart…</div>,
 });
+
+// Share Access Panel — generate time-limited guest codes for friends
+function ShareAccessPanel() {
+  const [codes, setCodes] = useState<{ code: string; label: string; createdAt: number; expiresAt: number; used: boolean }[]>([]);
+  const [label, setLabel] = useState('');
+  const [duration, setDuration] = useState(3600000);
+  const [newCode, setNewCode] = useState('');
+
+  useEffect(() => { setCodes(getGuestCodes()); }, []);
+
+  const refresh = () => setCodes(getGuestCodes());
+
+  const handleGenerate = () => {
+    if (!label.trim()) return;
+    const guest = generateGuestCode(label.trim(), duration);
+    setNewCode(guest.code);
+    setLabel('');
+    refresh();
+  };
+
+  const formatTime = (ms: number) => {
+    const diff = ms - Date.now();
+    if (diff <= 0) return 'Expired';
+    const h = Math.floor(diff / 3600000);
+    const m = Math.floor((diff % 3600000) / 60000);
+    return h > 0 ? `${h}h ${m}m` : `${m}m`;
+  };
+
+  const activeCodes = codes.filter(c => !c.used && c.expiresAt > Date.now());
+  const expiredCodes = codes.filter(c => c.used || c.expiresAt <= Date.now());
+
+  return (
+    <div className="border border-slate-800 bg-slate-900/20 rounded-xl p-3">
+      <div className="text-[7px] font-bold text-slate-500 uppercase tracking-widest font-mono mb-2">🎟 Share Access</div>
+
+      {/* Generate */}
+      <div className="space-y-2">
+        <input value={label} onChange={e => setLabel(e.target.value)}
+          placeholder="Friend's name"
+          className="w-full bg-slate-950 border border-slate-800 rounded-lg px-2 py-1 text-[8px] font-mono text-white placeholder-slate-700 focus:outline-none focus:border-emerald-500/50" />
+        <div className="flex gap-1">
+          {[{ label: '1h', ms: 3600000 }, { label: '6h', ms: 21600000 }, { label: '24h', ms: 86400000 }, { label: '3d', ms: 259200000 }, { label: '7d', ms: 604800000 }].map(opt => (
+            <button key={opt.label} onClick={() => setDuration(opt.ms)}
+              className={`flex-1 py-1 text-[7px] font-bold font-mono rounded border transition-all ${duration === opt.ms ? 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30' : 'bg-slate-800/50 text-slate-500 border-slate-700 hover:border-slate-600'}`}>
+              {opt.label}
+            </button>
+          ))}
+        </div>
+        <button onClick={handleGenerate} disabled={!label.trim()}
+          className="w-full py-1 text-[8px] font-bold font-mono bg-emerald-600 hover:bg-emerald-500 disabled:opacity-30 disabled:cursor-not-allowed text-white rounded-lg transition-all">
+          + Generate Code
+        </button>
+      </div>
+
+      {/* Newly generated code */}
+      {newCode && (
+        <div className="mt-2 p-2 bg-emerald-950/30 border border-emerald-800/50 rounded-lg text-center">
+          <div className="text-[6px] font-mono text-emerald-500">Share this code:</div>
+          <div className="text-[10px] font-bold font-mono text-emerald-400 tracking-[0.3em] mt-0.5">{newCode}</div>
+          <button onClick={() => { navigator.clipboard.writeText(newCode); setNewCode(''); }}
+            className="text-[7px] font-mono text-slate-500 mt-0.5 hover:text-white transition-all">
+            📋 Copy & dismiss
+          </button>
+        </div>
+      )}
+
+      {/* Active codes */}
+      {activeCodes.length > 0 && (
+        <div className="mt-2 space-y-1">
+          <div className="text-[6px] font-bold text-slate-600 uppercase tracking-wider font-mono">Active ({activeCodes.length})</div>
+          {activeCodes.map(g => (
+            <div key={g.code} className="flex items-center justify-between bg-slate-950/40 rounded px-1.5 py-1 border border-slate-800/50">
+              <div className="flex-1 min-w-0">
+                <div className="text-[7px] font-bold font-mono text-white truncate">{g.label}</div>
+                <div className="text-[6px] font-mono text-slate-600">{g.code} · {formatTime(g.expiresAt)}</div>
+              </div>
+              <button onClick={() => { revokeGuestCode(g.code); refresh(); }}
+                className="text-[8px] text-red-500 hover:text-red-400 ml-1 shrink-0">✕</button>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* Expired codes count */}
+      {expiredCodes.length > 0 && (
+        <div className="mt-2 text-[6px] font-mono text-slate-600 text-center">
+          {expiredCodes.length} expired/used codes
+        </div>
+      )}
+    </div>
+  );
+}
 
 export default function DashboardPage() {
   return (

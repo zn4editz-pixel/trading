@@ -60,7 +60,7 @@ export default function LiveMarketPrices() {
           </select>
           <span className="text-[8px] text-slate-600 font-mono flex items-center gap-1 bg-slate-950 px-2 py-1 rounded-full border border-slate-800">
             <span className={`h-1.5 w-1.5 rounded-full ${connectionStatus === 'disconnected' ? 'bg-red-500' : 'bg-emerald-500 animate-pulse'}`} />
-            {count} stocks · {connectionStatus === 'disconnected' ? 'OFFLINE' : 'LIVE'}{connectionStatus === 'drifting' ? ' ~' : ''}
+            {count} stocks · {connectionStatus === 'disconnected' ? 'OFFLINE' : connectionStatus === 'drifting' ? 'STALE' : 'LIVE'}
           </span>
         </div>
       </div>

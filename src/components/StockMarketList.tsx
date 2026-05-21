@@ -71,7 +71,7 @@ export default function StockMarketList() {
           <p className="text-[9px] text-slate-500 font-mono">
             NSE/BSE · S&P/NYSE/NASDAQ — Real data from Yahoo Finance
             {connectionStatus === 'disconnected' && <span className="text-red-400 ml-2">⚠️ No connection — data frozen</span>}
-            {connectionStatus === 'drifting' && <span className="text-emerald-600 ml-2">~ smooth</span>}
+            {connectionStatus === 'drifting' && <span className="text-yellow-500 ml-2">≈ stale</span>}
           </p>
         </div>
           <div className="flex items-center gap-2">

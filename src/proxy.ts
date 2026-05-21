@@ -8,18 +8,20 @@ export async function proxy(request: NextRequest) {
   const validUrl = supabaseUrl && supabaseUrl.startsWith('http') && supabaseUrl !== 'https://supabase.co';
 
   let authenticated = false;
+  let isGuest = false;
 
-  // Always check cookie first (works for both demo and supabase mode)
+  // Always check cookie first (works for admin, guest, and demo mode)
   const authCookie = request.cookies.get('admin_auth');
   if (authCookie?.value) {
     try {
       const s = JSON.parse(decodeURIComponent(authCookie.value));
       authenticated = s.email && s.expiresAt > Date.now();
+      isGuest = s.role === 'guest';
     } catch { authenticated = false; }
   }
 
-  // In production mode, also verify with Supabase if cookie wasn't enough
-  if (!authenticated && !isDemoMode && validUrl) {
+  // Skip Supabase verification for guest sessions
+  if (!authenticated && !isDemoMode && validUrl && !isGuest) {
     try {
       const { createServerClient } = await import('@supabase/ssr');
       const supabase = createServerClient(
