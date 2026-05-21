@@ -1,6 +1,7 @@
 'use client';
 import React, { useState } from 'react';
 import { useMarketData } from '@/lib/MarketDataContext';
+import { NIFTY_TICKERS, INTERNATIONAL_TICKERS } from '@/lib/marketConfig';
 
 export default function LiveMarketPrices() {
   const { stocks, connectionStatus } = useMarketData();
@@ -8,13 +9,10 @@ export default function LiveMarketPrices() {
   const [filterMarket, setFilterMarket] = useState<'ALL' | 'INDIAN' | 'INTERNATIONAL'>('ALL');
   const [sortBy, setSortBy] = useState<'changePercent' | 'volume' | 'price'>('changePercent');
 
-  const INDIAN_TICKERS = ['RELIANCE', 'TCS', 'HDFCBANK', 'INFY', 'ICICIBANK', 'SBIN', 'BHARTIARTL', 'ITC', 'KOTAKBANK', 'LT', 'WIPRO', 'AXISBANK', 'BAJFINANCE', 'MARUTI', 'TITAN', 'ASIANPAINT', 'NTPC', 'POWERGRID', 'ONGC', 'ADANIENT'];
-  const INTL_TICKERS = ['AAPL', 'MSFT', 'GOOGL', 'AMZN', 'NVDA', 'META', 'TSLA', 'JPM', 'V', 'JNJ', 'WMT', 'PG', 'MA', 'UNH', 'HD'];
-
   const allStocks = Object.entries(stocks).map(([ticker, data]) => ({
     ticker,
     data,
-    market: INDIAN_TICKERS.includes(ticker) ? 'INDIAN' as const : INTL_TICKERS.includes(ticker) ? 'INTERNATIONAL' as const : null,
+    market: NIFTY_TICKERS.includes(ticker) ? 'INDIAN' as const : INTERNATIONAL_TICKERS.includes(ticker) ? 'INTERNATIONAL' as const : null,
   })).filter(s => s.market !== null && s.data.price > 0);
 
   const filtered = allStocks

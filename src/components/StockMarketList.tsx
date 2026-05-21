@@ -1,9 +1,7 @@
 'use client';
 import React, { useState, useMemo } from 'react';
 import { useMarketData } from '@/lib/MarketDataContext';
-
-const INDIAN_TICKERS = ['RELIANCE', 'TCS', 'HDFCBANK', 'INFY', 'ICICIBANK', 'SBIN', 'BHARTIARTL', 'ITC', 'KOTAKBANK', 'LT', 'WIPRO', 'AXISBANK', 'BAJFINANCE', 'MARUTI', 'TITAN', 'ASIANPAINT', 'NTPC', 'POWERGRID', 'ONGC', 'ADANIENT'];
-const INTL_TICKERS = ['AAPL', 'MSFT', 'GOOGL', 'AMZN', 'NVDA', 'META', 'TSLA', 'JPM', 'V', 'JNJ', 'WMT', 'PG', 'MA', 'UNH', 'HD'];
+import { NIFTY_TICKERS, INTERNATIONAL_TICKERS } from '@/lib/marketConfig';
 
 export default function StockMarketList() {
   const { stocks, connectionStatus } = useMarketData();
@@ -13,10 +11,10 @@ export default function StockMarketList() {
 
   const allEntries = useMemo(() => {
     const entries: { ticker: string; market: 'INDIAN' | 'INTERNATIONAL'; }[] = [];
-    for (const t of INDIAN_TICKERS) {
+    for (const t of NIFTY_TICKERS) {
       if (stocks[t] && stocks[t].price > 0) entries.push({ ticker: t, market: 'INDIAN' });
     }
-    for (const t of INTL_TICKERS) {
+    for (const t of INTERNATIONAL_TICKERS) {
       if (stocks[t] && stocks[t].price > 0) entries.push({ ticker: t, market: 'INTERNATIONAL' });
     }
     return entries;
