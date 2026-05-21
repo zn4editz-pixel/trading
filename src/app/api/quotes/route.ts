@@ -6,7 +6,7 @@ const yahooFinance = new YahooFinance();
 const STOCK_SYMBOLS = [...NIFTY_TICKERS.map(t => tickerToYahoo(t)), ...INTERNATIONAL_TICKERS.map(t => tickerToYahoo(t))];
 
 // 60-second SWR (Stale-While-Revalidate) cache
-let cache: { data: Response | null; timestamp: number; promise: Promise<Response> | null } = {
+const cache: { data: Response | null; timestamp: number; promise: Promise<Response> | null } = {
   data: null, timestamp: 0, promise: null,
 };
 const CACHE_TTL = 60_000; // 60 seconds

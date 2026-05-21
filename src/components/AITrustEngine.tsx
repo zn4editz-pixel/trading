@@ -2,10 +2,10 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { useMarketData } from '@/lib/MarketDataContext';
 import {
-  getAllPredictions, resolvePending, computeTrustMetrics, getResolvedPredictions,
+  getAllPredictions, resolvePending, computeTrustMetrics,
   type StoredPrediction, type TrustMetrics,
 } from '@/lib/predictionStore';
-import { computeCalibration, type CalibrationMetrics } from '@/lib/calibrationEngine';
+import { computeCalibration } from '@/lib/calibrationEngine';
 import { runWalkForwardBacktest, compareMLvsRuleBased, type BacktestMetrics, type ABTestResult as BtABTestResult } from '@/lib/backtestEngine';
 import { getAILearningReport, getAILearningSnapshot, getAIIndicatorWeights, getAIIndicatorPerformance, getAIFailurePatterns } from '@/lib/aiLearningIntegration';
 

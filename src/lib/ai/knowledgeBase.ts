@@ -2,7 +2,7 @@ import { storage, isSupabaseActive } from '@/lib/dataSync';
 import { getSupabase } from '@/lib/supabase';
 import type {
   IndicatorPerformanceRecord, ConfidenceCalibrationRecord, MarketRegimeRecord,
-  SentimentImpactRecord, FailurePatternRecord, IndicatorWeightSet, AIKnowledgeSnapshot,
+  FailurePatternRecord, IndicatorWeightSet, AIKnowledgeSnapshot,
 } from './types';
 
 const KB_PREFIX = 'ai_kb_';
@@ -230,13 +230,7 @@ export function updateIndicatorWeight(
   saveWeights(ws);
 }
 
-// === Task 1: Adaptive Learning — learn from past outcomes and adjust weights ±5% ===
-interface ExperienceSummary {
-  indicatorName: string;
-  total: number;
-  correct: number;
-}
-
+// === Adaptive Learning — learn from past outcomes and adjust weights ±5% ===
 export async function runAdaptiveLearning(): Promise<{ adjusted: number; newWeights: IndicatorWeightSet }> {
   const ws = getCurrentWeights();
   let adjusted = 0;

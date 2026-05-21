@@ -34,8 +34,14 @@ function WorkspaceView() {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [guestTick, setGuestTick] = useState(0);
   const [isAdmin, setIsAdmin] = useState(false);
+  const [now, setNow] = useState(0);
 
-  useEffect(() => { setIsAdmin(getSessionRole() === 'admin'); }, []);
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setIsAdmin(getSessionRole() === 'admin');
+    }, 0);
+    return () => clearTimeout(timer);
+  }, []);
 
   const view = (searchParams.get('view') as NavView) || 'overview';
 
@@ -45,11 +51,18 @@ function WorkspaceView() {
   }, [router]);
 
   useEffect(() => {
+    const timer = setTimeout(() => {
+      setNow(Date.now());
+    }, 0);
     const t = setInterval(() => {
       setTime(new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' }));
       setGuestTick(prev => prev + 1);
+      setNow(Date.now());
     }, 1000);
-    return () => clearInterval(t);
+    return () => {
+      clearTimeout(timer);
+      clearInterval(t);
+    };
   }, []);
 
   const nseIndex = indices['^NSEI'];
@@ -267,7 +280,7 @@ function WorkspaceView() {
                 const role = getSessionRole();
                 if (role === 'guest') {
                   const cookie = getSessionCookie();
-                  const remaining = cookie ? Math.max(0, cookie.expiresAt - Date.now()) : 0;
+                  const remaining = cookie && now > 0 ? Math.max(0, cookie.expiresAt - now) : 0;
                   const h = Math.floor(remaining / 3600000);
                   const m = Math.floor((remaining % 3600000) / 60000);
                   return (
@@ -305,8 +318,21 @@ function ShareAccessPanel() {
   const [label, setLabel] = useState('');
   const [duration, setDuration] = useState(3600000);
   const [newCode, setNewCode] = useState('');
+  const [now, setNow] = useState(0);
 
-  useEffect(() => { setCodes(getGuestCodes()); }, []);
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setCodes(getGuestCodes());
+      setNow(Date.now());
+    }, 0);
+    const interval = setInterval(() => {
+      setNow(Date.now());
+    }, 1000);
+    return () => {
+      clearTimeout(timer);
+      clearInterval(interval);
+    };
+  }, []);
 
   const refresh = () => setCodes(getGuestCodes());
 
@@ -319,15 +345,15 @@ function ShareAccessPanel() {
   };
 
   const formatTime = (ms: number) => {
-    const diff = ms - Date.now();
+    const diff = ms - (now || ms);
     if (diff <= 0) return 'Expired';
     const h = Math.floor(diff / 3600000);
     const m = Math.floor((diff % 3600000) / 60000);
     return h > 0 ? `${h}h ${m}m` : `${m}m`;
   };
 
-  const activeCodes = codes.filter(c => !c.used && c.expiresAt > Date.now());
-  const expiredCodes = codes.filter(c => c.used || c.expiresAt <= Date.now());
+  const activeCodes = codes.filter(c => !c.used && c.expiresAt > (now || c.expiresAt));
+  const expiredCodes = codes.filter(c => c.used || c.expiresAt <= (now || c.expiresAt));
 
   return (
     <div className="border border-slate-800 bg-slate-900/20 rounded-xl p-3">

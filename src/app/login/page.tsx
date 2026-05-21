@@ -11,7 +11,6 @@ export default function LoginPage() {
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
   const [err, setErr] = useState<string | null>(null);
-  const [demoMode, setDemoMode] = useState(false);
   const [showForgot, setShowForgot] = useState(false);
   const [resetEmail, setResetEmail] = useState('');
   const [resetSent, setResetSent] = useState(false);
@@ -19,9 +18,7 @@ export default function LoginPage() {
   const [showGuest, setShowGuest] = useState(false);
   const router = useRouter();
 
-  useEffect(() => {
-    setDemoMode(process.env.NEXT_PUBLIC_DEMO_MODE === 'true');
-  }, []);
+  const demoMode = process.env.NEXT_PUBLIC_DEMO_MODE === 'true';
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
