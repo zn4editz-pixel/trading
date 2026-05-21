@@ -9,30 +9,14 @@ export interface QuoteData {
   name: string; timestamp: number;
 }
 
-const YAHOO_TO_TICKER: Record<string, string> = {
-  'RELIANCE.NS': 'RELIANCE', 'TCS.NS': 'TCS', 'HDFCBANK.NS': 'HDFCBANK',
-  'INFY.NS': 'INFY', 'ICICIBANK.NS': 'ICICIBANK', 'SBIN.NS': 'SBIN',
-  'BHARTIARTL.NS': 'BHARTIARTL', 'ITC.NS': 'ITC', 'KOTAKBANK.NS': 'KOTAKBANK',
-  'LT.NS': 'LT', 'WIPRO.NS': 'WIPRO', 'AXISBANK.NS': 'AXISBANK',
-  'BAJFINANCE.NS': 'BAJFINANCE', 'MARUTI.NS': 'MARUTI', 'TITAN.NS': 'TITAN',
-  'ASIANPAINT.NS': 'ASIANPAINT', 'NTPC.NS': 'NTPC', 'POWERGRID.NS': 'POWERGRID',
-  'ONGC.NS': 'ONGC', 'ADANIENT.NS': 'ADANIENT',
-  'TATASTEEL.NS': 'TATASTEEL', 'ZOMATO.NS': 'ZOMATO', 'IRFC.NS': 'IRFC', 'CDSL.NS': 'CDSL',
-};
+import { NIFTY_TICKERS, INTERNATIONAL_TICKERS, yahooToTicker, INDEX_NAMES } from '@/lib/marketConfig';
+
+const YAHOO_TO_TICKER: Record<string, string> = {};
+for (const t of NIFTY_TICKERS) YAHOO_TO_TICKER[`${t}.NS`] = t;
 
 const TICKER_TO_YAHOO: Record<string, string> = {};
-for (const [yahoo, ticker] of Object.entries(YAHOO_TO_TICKER)) {
-  TICKER_TO_YAHOO[ticker] = yahoo;
-}
-// International stocks use ticker as-is
-const INTERNATIONAL_TICKERS = ['AAPL', 'MSFT', 'GOOGL', 'AMZN', 'NVDA', 'META', 'TSLA', 'JPM', 'V', 'JNJ', 'WMT', 'PG', 'MA', 'UNH', 'HD', 'AMD', 'PLTR'];
-for (const t of INTERNATIONAL_TICKERS) {
-  if (!TICKER_TO_YAHOO[t]) TICKER_TO_YAHOO[t] = t;
-}
-
-const INDEX_NAMES: Record<string, string> = {
-  '^NSEI': 'NIFTY 50', '^BSESN': 'SENSEX', '^GSPC': 'S&P 500', '^IXIC': 'NASDAQ',
-};
+for (const t of NIFTY_TICKERS) TICKER_TO_YAHOO[t] = `${t}.NS`;
+for (const t of INTERNATIONAL_TICKERS) TICKER_TO_YAHOO[t] = t;
 
 export type ConnectionStatus = 'live' | 'drifting' | 'stale' | 'disconnected';
 

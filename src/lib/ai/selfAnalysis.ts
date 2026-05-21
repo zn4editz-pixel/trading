@@ -1,5 +1,22 @@
 import type { AIMemoryPrediction, SelfAnalysisReport, FailureAnalysisReport } from './types';
 
+function getNewsSentimentForTicker(ticker: string, hoursBack = 72): number {
+  try {
+    const raw = typeof localStorage !== 'undefined' ? localStorage.getItem('news-store') : null;
+    if (!raw) return 0;
+    const events: { tickers: string[]; sentiment: string; impactScore: number; timestamp: number }[] = JSON.parse(raw) || [];
+    const cutoff = Date.now() - hoursBack * 60 * 60 * 1000;
+    const relevant = events.filter(e => e.timestamp >= cutoff && e.tickers?.includes(ticker));
+    if (relevant.length === 0) return 0;
+    let score = 0;
+    for (const e of relevant) {
+      if (e.sentiment === 'BULLISH') score += e.impactScore;
+      else if (e.sentiment === 'BEARISH') score -= e.impactScore;
+    }
+    return score / relevant.length;
+  } catch { return 0; }
+}
+
 export function generateSelfAnalysis(
   pred: AIMemoryPrediction,
   actualPrice: number,
@@ -72,6 +89,15 @@ export function generateSelfAnalysis(
   if (currentSentiment !== undefined && pred.sentimentScore !== 0) {
     const sentimentShift = Math.abs(currentSentiment - pred.sentimentScore);
     if (sentimentShift > 20) sentimentReversed = true;
+  }
+
+  // News impact analysis
+  const newsSentiment = getNewsSentimentForTicker(pred.ticker);
+  if (Math.abs(newsSentiment) > 15) {
+    newsInvalidatedSetup = !directionalCorrect && (pred.sentimentScore > 0 !== newsSentiment > 0);
+    if (newsInvalidatedSetup) {
+      indicatorsFailed.push('News (sentiment reversed)');
+    }
   }
 
   // Generate assessment
@@ -169,6 +195,14 @@ export function generateFailureAnalysisReport(
       weakTrend = true;
       reasons.push('Trend strength was insufficient (ADX < 20)');
     }
+  }
+
+  // News event detection
+  const newsSentiment = getNewsSentimentForTicker(pred.ticker);
+  if (Math.abs(newsSentiment) > 20) {
+    newsEvent = true;
+    sentimentReversal = true;
+    reasons.push(`News sentiment (${newsSentiment > 0 ? 'BULLISH' : 'BEARISH'} ${Math.abs(newsSentiment).toFixed(0)}) influenced price action`);
   }
 
   // If no specific reason found, classify generically

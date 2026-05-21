@@ -11,25 +11,16 @@ interface NewsItem { id: string; timestamp: string; source: string; region: stri
 
 const NEWS_SOURCES = ['Bloomberg', 'Reuters', 'CNBC', 'Financial Times', 'WSJ', 'MoneyControl', 'Economic Times', 'Mint', 'Livemint', 'Investors Chronicle', 'Business Standard', 'Forbes', 'ETMarkets'];
 
-const PREDICTION_TICKERS = [
-  { ticker: 'RELIANCE', name: 'Reliance Industries Ltd', timeframe: '6-12 months' },
-  { ticker: 'NVDA', name: 'NVIDIA Corporation', timeframe: '3-6 months' },
-  { ticker: 'HDFCBANK', name: 'HDFC Bank Ltd', timeframe: '9-15 months' },
-  { ticker: 'MSFT', name: 'Microsoft Corporation', timeframe: '6-12 months' },
-  { ticker: 'TATASTEEL', name: 'Tata Steel Ltd', timeframe: '1-3 months' },
-  { ticker: 'TSLA', name: 'Tesla Inc', timeframe: '1-3 months' },
-  { ticker: 'TCS', name: 'Tata Consultancy Services', timeframe: '6-12 months' },
-  { ticker: 'AAPL', name: 'Apple Inc', timeframe: '9-15 months' },
-  { ticker: 'SBIN', name: 'State Bank of India', timeframe: '6-12 months' },
-  { ticker: 'AMD', name: 'Advanced Micro Devices', timeframe: '3-6 months' },
-];
+import { INTERNATIONAL_TICKERS, ALL_TICKERS, getTickerName } from '@/lib/marketConfig';
+import { addNewsEvents, getNewsFeed, classifySentiment } from '@/lib/newsStore';
 
-const ALL_SCAN_TICKERS = [
-  'RELIANCE', 'TCS', 'HDFCBANK', 'INFY', 'ICICIBANK', 'SBIN', 'BHARTIARTL', 'ITC', 'KOTAKBANK',
-  'LT', 'WIPRO', 'AXISBANK', 'BAJFINANCE', 'MARUTI', 'TITAN', 'ASIANPAINT', 'NTPC', 'POWERGRID',
-  'ONGC', 'ADANIENT', 'TATASTEEL', 'ZOMATO', 'IRFC', 'CDSL',
-  'AAPL', 'MSFT', 'GOOGL', 'AMZN', 'NVDA', 'META', 'TSLA', 'JPM', 'V', 'JNJ', 'WMT', 'PG', 'MA', 'UNH', 'HD', 'AMD', 'PLTR',
-];
+const PREDICTION_TICKERS = ALL_TICKERS.map(t => ({
+  ticker: t,
+  name: getTickerName(t),
+  timeframe: INTERNATIONAL_TICKERS.includes(t) ? '3-6 months' : '6-12 months',
+}));
+
+const ALL_SCAN_TICKERS = ALL_TICKERS;
 
 function getPrice(stocks: Record<string, QuoteData>, ticker: string, fallback: number): number {
   const s = stocks[ticker];
@@ -495,31 +486,71 @@ export default function AIAnalyticsHub({ marketMode }: { marketMode: 'INDIAN' | 
     return templates;
   }, [movers, indices, predictions, taData]);
 
-  // Seed news
+  // Fetch real news from API, fallback to generated news
   useEffect(() => {
-    if (generateNewsHeadline.length === 0) return;
-    const count = Math.min(5, generateNewsHeadline.length);
-    const shuffled = [...generateNewsHeadline].sort(() => Math.random() - 0.5).slice(0, count);
-    const seedItems: NewsItem[] = shuffled.map((gen, idx) => {
-      const headline = gen();
-      usedNewsRef.current.add(headline);
-      return {
-        id: `seed-${idx}-${Date.now()}`,
-        timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
-        source: NEWS_SOURCES[Math.floor(Math.random() * NEWS_SOURCES.length)],
-        region: Math.random() > 0.45 ? 'INDIAN' : 'INTERNATIONAL',
-        headline,
-        sentiment: headline.includes('surges') || headline.includes('rally') || headline.includes('gains') || headline.includes('breakout') ? 'BULLISH' : headline.includes('drops') || headline.includes('slides') || headline.includes('decline') || headline.includes('selling') ? 'BEARISH' : 'NEUTRAL',
-        impactScore: 65 + Math.floor(Math.random() * 30),
-      };
-    });
-    setNewsFeed(seedItems);
+    const doFetch = async () => {
+      try {
+        const res = await fetch('/api/news');
+        if (res.ok) {
+          const data = await res.json();
+          if (data.news && data.news.length > 0) {
+            addNewsEvents(data.news);
+            const stored = getNewsFeed(15).map(n => ({
+              ...n,
+              timestamp: new Date(n.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
+            }));
+            if (stored.length > 0) { setNewsFeed(stored as any); return; }
+          }
+        }
+      } catch { /* fall through */ }
+
+      if (generateNewsHeadline.length === 0) return;
+      const count = Math.min(5, generateNewsHeadline.length);
+      const shuffled = [...generateNewsHeadline].sort(() => Math.random() - 0.5).slice(0, count);
+      const seedItems: NewsItem[] = shuffled.map((gen, idx) => {
+        const headline = gen();
+        usedNewsRef.current.add(headline);
+        return {
+          id: `seed-${idx}-${Date.now()}`,
+          timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
+          source: NEWS_SOURCES[Math.floor(Math.random() * NEWS_SOURCES.length)],
+          region: Math.random() > 0.45 ? 'INDIAN' : 'INTERNATIONAL',
+          headline,
+          sentiment: classifySentiment(headline) as any,
+          impactScore: 65 + Math.floor(Math.random() * 30),
+        };
+      });
+      setNewsFeed(seedItems);
+    };
+    doFetch();
   }, [generateNewsHeadline]);
 
-  // Cycle news
+  // Cycle news — periodic API refresh + live generated filler
   useEffect(() => {
     if (generateNewsHeadline.length === 0) return;
-    const timer = setInterval(() => {
+
+    let apiIntervalCount = 0;
+    const timer = setInterval(async () => {
+      // Every 60s fetch from API
+      apiIntervalCount++;
+      if (apiIntervalCount % 10 === 0) {
+        try {
+          const res = await fetch('/api/news');
+          if (res.ok) {
+            const data = await res.json();
+            if (data.news && data.news.length > 0) {
+              addNewsEvents(data.news);
+              const stored = getNewsFeed(15).map(n => ({
+                ...n,
+                timestamp: new Date(n.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
+              }));
+              if (stored.length > 0) { setNewsFeed(stored as any); return; }
+            }
+          }
+        } catch { /* fall through */ }
+      }
+
+      // Live generated filler news
       let headline = '';
       let attempts = 0;
       while (attempts < 20) {
@@ -540,7 +571,7 @@ export default function AIAnalyticsHub({ marketMode }: { marketMode: 'INDIAN' | 
         source: NEWS_SOURCES[Math.floor(Math.random() * NEWS_SOURCES.length)],
         region: Math.random() > 0.45 ? 'INDIAN' : 'INTERNATIONAL',
         headline,
-        sentiment: headline.includes('surges') || headline.includes('rally') || headline.includes('gains') || headline.includes('breakout') ? 'BULLISH' : headline.includes('drops') || headline.includes('slides') || headline.includes('decline') || headline.includes('selling') ? 'BEARISH' : 'NEUTRAL',
+        sentiment: classifySentiment(headline) as any,
         impactScore: 65 + Math.floor(Math.random() * 30),
       }, ...prev.slice(0, 14)]);
     }, 6000);

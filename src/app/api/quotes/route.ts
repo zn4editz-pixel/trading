@@ -1,19 +1,9 @@
 import YahooFinance from 'yahoo-finance2';
+import { NIFTY_TICKERS, INTERNATIONAL_TICKERS, INDEX_SYMBOLS, tickerToYahoo } from '@/lib/marketConfig';
 
 const yahooFinance = new YahooFinance();
 
-const STOCK_SYMBOLS = [
-  'RELIANCE.NS', 'TCS.NS', 'HDFCBANK.NS', 'INFY.NS', 'ICICIBANK.NS',
-  'SBIN.NS', 'BHARTIARTL.NS', 'ITC.NS', 'KOTAKBANK.NS', 'LT.NS',
-  'WIPRO.NS', 'AXISBANK.NS', 'BAJFINANCE.NS', 'MARUTI.NS', 'TITAN.NS',
-  'ASIANPAINT.NS', 'NTPC.NS', 'POWERGRID.NS', 'ONGC.NS', 'ADANIENT.NS',
-  'TATASTEEL.NS', 'ZOMATO.NS', 'IRFC.NS', 'CDSL.NS',
-  'AAPL', 'MSFT', 'GOOGL', 'AMZN', 'NVDA', 'META', 'TSLA',
-  'JPM', 'V', 'JNJ', 'WMT', 'PG', 'MA', 'UNH', 'HD',
-  'AMD', 'PLTR',
-];
-
-const INDEX_SYMBOLS = ['^NSEI', '^BSESN', '^GSPC', '^IXIC'];
+const STOCK_SYMBOLS = [...NIFTY_TICKERS.map(t => tickerToYahoo(t)), ...INTERNATIONAL_TICKERS.map(t => tickerToYahoo(t))];
 
 export const dynamic = 'force-dynamic';
 

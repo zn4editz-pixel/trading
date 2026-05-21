@@ -262,6 +262,25 @@ export function generateFailureAnalysis(
     }
   }
 
+  // Check for relevant news events
+  try {
+    const newsRaw = typeof localStorage !== 'undefined' ? localStorage.getItem('news-store') : null;
+    if (newsRaw) {
+      const newsEvents: { tickers: string[]; sentiment: string; impactScore: number; timestamp: number }[] = JSON.parse(newsRaw) || [];
+      const recentNews = newsEvents.filter(n =>
+        n.tickers?.includes(pred.ticker) && n.timestamp > pred.createdAt
+      );
+      if (recentNews.length > 0) {
+        newsEvent = true;
+        const avgSentiment = recentNews.reduce((s, n) => {
+          return s + (n.sentiment === 'BULLISH' ? n.impactScore : n.sentiment === 'BEARISH' ? -n.impactScore : 0);
+        }, 0) / recentNews.length;
+        primaryReason = avgSentiment > 20 ? 'News sentiment reversal impacted price action' : 'News events affected market direction';
+        reasons.push(`${recentNews.length} news event(s) detected for ${pred.ticker} during prediction period`);
+      }
+    }
+  } catch { /* ignore localStorage errors */ }
+
   if (reasons.length === 0) {
     if (pctChange > 0) {
       reasons.push('Bullish momentum was stronger than anticipated');
