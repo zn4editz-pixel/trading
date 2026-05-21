@@ -207,19 +207,19 @@ export default function TradingChart() {
   const patternSignal = useMemo(() => candles.length >= 3 ? generatePatternSignal(selectedTicker, candles.map(c => ({ open: c.open, high: c.high, low: c.low, close: c.close, volume: c.volume }))) : null, [candles, selectedTicker]);
 
   return (
-    <div className="relative w-full h-full min-h-[520px] flex flex-col select-none rounded-2xl overflow-hidden border border-slate-800/80 bg-slate-950 shadow-2xl">
+    <div className="relative w-full h-full flex flex-col select-none rounded-2xl overflow-hidden border border-slate-800/80 bg-slate-950 shadow-2xl">
       {/* Top bar */}
-      <div className="flex items-center justify-between px-4 py-2 bg-slate-900/80 border-b border-slate-800/60 backdrop-blur-md shrink-0 z-10">
-        <div className="flex items-center gap-3">
+      <div className="flex flex-wrap sm:flex-nowrap items-center gap-2 px-2 sm:px-3 py-1.5 sm:py-2 bg-slate-900/80 border-b border-slate-800/60 backdrop-blur-md shrink-0 z-10">
+        <div className="flex items-center gap-2 sm:gap-3 flex-wrap sm:flex-nowrap">
           {/* Search */}
           <div className="relative" ref={searchRef}>
             <input value={showSearch ? searchQuery : `${selectedTicker} — ${selectedLabel}`}
               onChange={e => { setSearchQuery(e.target.value); setShowSearch(true); }}
               onFocus={() => { setSearchQuery(''); setShowSearch(true); }}
               placeholder="Search stock..."
-              className="w-48 px-3 py-1.5 bg-slate-800/80 border border-slate-700/60 rounded-lg text-xs font-mono text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500/60 focus:ring-1 focus:ring-emerald-500/20 cursor-pointer" />
+              className="w-32 sm:w-36 md:w-48 px-2 sm:px-3 py-1 sm:py-1.5 bg-slate-800/80 border border-slate-700/60 rounded-lg text-[10px] sm:text-xs font-mono text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500/60 focus:ring-1 focus:ring-emerald-500/20 cursor-pointer" />
             {showSearch && (
-              <div className="absolute top-full left-0 mt-1 bg-slate-900 border border-slate-700/60 rounded-lg shadow-2xl shadow-black/50 backdrop-blur-xl z-50 min-w-[360px] max-h-[400px] overflow-y-auto">
+              <div className="absolute top-full left-0 mt-1 bg-slate-900 border border-slate-700/60 rounded-lg shadow-2xl shadow-black/50 backdrop-blur-xl z-50 min-w-[280px] sm:min-w-[360px] max-h-[300px] sm:max-h-[400px] overflow-y-auto">
                 {searchResults.length === 0 && searchQuery.length > 0 && (
                   <div className="px-3 py-4 text-[10px] font-mono text-slate-500 text-center">No matches</div>
                 )}
@@ -262,46 +262,44 @@ export default function TradingChart() {
 
           {/* Watchlist button */}
           <button onClick={() => setShowWatchlist(!showWatchlist)}
-            className="relative px-2 py-1.5 text-[10px] font-mono rounded-lg bg-slate-800/60 border border-slate-700/60 text-slate-400 hover:text-yellow-400 hover:border-yellow-500/40 transition-all">
-            ★ <span className="text-[8px]">{watchlist.length}</span>
+            className="relative px-1.5 sm:px-2 py-1 sm:py-1.5 text-[9px] sm:text-[10px] font-mono rounded-lg bg-slate-800/60 border border-slate-700/60 text-slate-400 hover:text-yellow-400 hover:border-yellow-500/40 transition-all">
+            ★ <span className="text-[7px] sm:text-[8px]">{watchlist.length}</span>
           </button>
 
           {/* Timeframe selector */}
           <div className="flex bg-slate-800/60 border border-slate-700/60 rounded-lg p-0.5">
             {TIMEFRAMES.map(tf => (
               <button key={tf} onClick={() => setTimeframe(tf)}
-                className={`px-2 py-1 text-[9px] font-bold font-mono rounded-md transition-all ${timeframe === tf ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30' : 'text-slate-500 hover:text-white'}`}>
+                className={`px-1.5 sm:px-2 py-0.5 sm:py-1 text-[8px] sm:text-[9px] font-bold font-mono rounded-md transition-all ${timeframe === tf ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30' : 'text-slate-500 hover:text-white'}`}>
                 {tf.toUpperCase()}
               </button>
             ))}
           </div>
 
-          <div className="h-6 w-px bg-slate-700/60" />
-          <div className="flex items-center gap-2">
-            <button className="px-3 py-1.5 text-[10px] font-bold font-mono rounded-lg bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 hover:bg-emerald-500/25 transition-all">BUY</button>
-            <button className="px-3 py-1.5 text-[10px] font-bold font-mono rounded-lg bg-red-500/15 text-red-400 border border-red-500/30 hover:bg-red-500/25 transition-all">SELL</button>
+          <div className="hidden sm:flex items-center gap-2">
+            <button className="px-2 sm:px-3 py-1 sm:py-1.5 text-[9px] sm:text-[10px] font-bold font-mono rounded-lg bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 hover:bg-emerald-500/25 transition-all">BUY</button>
+            <button className="px-2 sm:px-3 py-1 sm:py-1.5 text-[9px] sm:text-[10px] font-bold font-mono rounded-lg bg-red-500/15 text-red-400 border border-red-500/30 hover:bg-red-500/25 transition-all">SELL</button>
           </div>
         </div>
 
-        {/* OHLC */}
-        <div className="flex items-center gap-4 text-[10px] font-mono">
+        {/* OHLC - hidden on very small screens */}
+        <div className="hidden xs:flex items-center gap-2 sm:gap-3 text-[8px] sm:text-[10px] font-mono">
           {historyLoading ? (
-            <span className="text-slate-500 text-[9px] animate-pulse">Loading history...</span>
+            <span className="text-slate-500 text-[8px] animate-pulse">Loading...</span>
           ) : (
             <>
-              <div className="flex items-center gap-1.5"><span className="text-slate-500">O</span><span className={isPositive ? 'text-emerald-400' : 'text-red-400'}>{ohlc.open.toFixed(2)}</span></div>
-              <div className="flex items-center gap-1.5"><span className="text-slate-500">H</span><span className={isPositive ? 'text-emerald-400' : 'text-red-400'}>{ohlc.high.toFixed(2)}</span></div>
-              <div className="flex items-center gap-1.5"><span className="text-slate-500">L</span><span className={isPositive ? 'text-emerald-400' : 'text-red-400'}>{ohlc.low.toFixed(2)}</span></div>
-              <div className="flex items-center gap-1.5"><span className="text-slate-500">C</span><span className={`font-bold ${isPositive ? 'text-emerald-400' : 'text-red-400'}`}>{ohlc.close.toFixed(2)}</span></div>
-              <div className="h-4 w-px bg-slate-700/40" />
-              <div className={`font-bold ${ohlc.change >= 0 ? 'text-emerald-400' : 'text-red-400'}`}>{ohlc.change >= 0 ? '+' : ''}{ohlc.change.toFixed(2)} ({ohlc.changePercent >= 0 ? '+' : ''}{ohlc.changePercent.toFixed(2)}%)</div>
-              <div className="h-4 w-px bg-slate-700/40" />
-              <div className="text-slate-500">Vol: {(ohlc.volume / 1e6).toFixed(2)}M</div>
+              <div className="flex items-center gap-1"><span className="text-slate-500">O</span><span className={isPositive ? 'text-emerald-400' : 'text-red-400'}>{ohlc.open.toFixed(2)}</span></div>
+              <div className="flex items-center gap-1"><span className="text-slate-500">H</span><span className={isPositive ? 'text-emerald-400' : 'text-red-400'}>{ohlc.high.toFixed(2)}</span></div>
+              <div className="flex items-center gap-1"><span className="text-slate-500">L</span><span className={isPositive ? 'text-emerald-400' : 'text-red-400'}>{ohlc.low.toFixed(2)}</span></div>
+              <div className="flex items-center gap-1"><span className="text-slate-500">C</span><span className={`font-bold ${isPositive ? 'text-emerald-400' : 'text-red-400'}`}>{ohlc.close.toFixed(2)}</span></div>
+              <div className="hidden sm:block h-3 w-px bg-slate-700/40" />
+              <div className={`hidden sm:block font-bold ${ohlc.change >= 0 ? 'text-emerald-400' : 'text-red-400'}`}>{ohlc.change >= 0 ? '+' : ''}{ohlc.change.toFixed(2)} ({ohlc.changePercent >= 0 ? '+' : ''}{ohlc.changePercent.toFixed(2)}%)</div>
+              <div className="hidden md:block text-slate-500">Vol: {(ohlc.volume / 1e6).toFixed(2)}M</div>
             </>
           )}
         </div>
 
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-1.5 sm:gap-2">
           <button onClick={() => setShowAIPanel(!showAIPanel)}
             className={`px-2 py-1 text-[8px] font-mono rounded-lg border transition-all ${showAIPanel ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/30' : 'bg-slate-800/40 text-slate-500 border-slate-700/40'}`}>
             {showAIPanel ? '🧠 AI' : '🤖 AI'}

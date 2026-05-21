@@ -66,7 +66,7 @@ export default function LiveMarketPrices() {
         </div>
       </div>
 
-      <div className="grid grid-cols-4 gap-3">
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
         {[
           { label: 'IN Advancers', value: indianUp, color: 'text-emerald-400' },
           { label: 'IN Decliners', value: indianDown, color: 'text-red-400' },
@@ -81,7 +81,9 @@ export default function LiveMarketPrices() {
       </div>
 
       <div className="border border-slate-800 bg-slate-900/20 rounded-2xl backdrop-blur-sm overflow-hidden">
-        <div className="grid grid-cols-12 gap-2 px-4 py-2.5 text-[8px] font-bold text-slate-600 uppercase tracking-wider font-mono border-b border-slate-800/50 bg-slate-950/80 backdrop-blur-sm sticky top-0 z-10">
+        <div className="overflow-x-auto custom-scrollbar">
+        <div className="min-w-[700px]">
+        <div className="grid grid-cols-12 gap-1 sm:gap-2 px-2 sm:px-4 py-2 sm:py-2.5 text-[7px] sm:text-[8px] font-bold text-slate-600 uppercase tracking-wider font-mono border-b border-slate-800/50 bg-slate-950/80 backdrop-blur-sm sticky top-0 z-10">
           <span className="col-span-1">Ticker</span>
           <span className="col-span-2">Name</span>
           <span className="col-span-1 text-right">Price</span>
@@ -89,8 +91,8 @@ export default function LiveMarketPrices() {
           <span className="col-span-1 text-right">%</span>
           <span className="col-span-1 text-right">Bid</span>
           <span className="col-span-1 text-right">Ask</span>
-          <span className="col-span-1 text-right">Day Range</span>
-          <span className="col-span-1 text-right">Volume</span>
+          <span className="col-span-1 text-right">Range</span>
+          <span className="col-span-1 text-right">Vol</span>
           <span className="col-span-1 text-right">P/E</span>
         </div>
 
@@ -131,6 +133,8 @@ export default function LiveMarketPrices() {
           {count === 0 && (
             <div className="text-center text-[10px] text-slate-500 py-12 font-mono">Fetching real market data…</div>
           )}
+        </div>
+        </div>
         </div>
       </div>
 

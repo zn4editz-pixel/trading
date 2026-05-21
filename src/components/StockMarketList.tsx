@@ -37,20 +37,20 @@ export default function StockMarketList() {
     if (!s || s.price <= 0) return null;
     const currency = market === 'INDIAN' ? '₹' : '$';
     return (
-      <div key={ticker} className={`grid grid-cols-8 gap-2 text-[10px] font-mono items-center px-3 py-2.5 rounded-lg hover:bg-slate-800/30 ${
+      <div key={ticker} className={`grid grid-cols-8 gap-1 sm:gap-2 text-[8px] sm:text-[10px] font-mono items-center px-1.5 sm:px-3 py-1.5 sm:py-2.5 rounded-lg hover:bg-slate-800/30 ${
         s.change >= 0 ? 'bg-emerald-950/5' : 'bg-red-950/5'
       }`}>
-        <div className="col-span-1 font-bold text-white">{ticker}</div>
-        <div className="col-span-2 text-slate-400 truncate" title={s.name}>{s.name}</div>
-        <div className="col-span-1 text-right font-bold text-white">{currency}{s.price.toFixed(2)}</div>
-        <div className={`col-span-1 text-right font-bold ${s.change >= 0 ? 'text-emerald-400' : 'text-red-400'}`}>
+        <div className="col-span-1 font-bold text-white text-[9px] sm:text-[10px]">{ticker}</div>
+        <div className="col-span-2 text-slate-400 truncate text-[7px] sm:text-[10px]" title={s.name}>{s.name}</div>
+        <div className="col-span-1 text-right font-bold text-white text-[9px] sm:text-[10px]">{currency}{s.price.toFixed(2)}</div>
+        <div className={`col-span-1 text-right font-bold ${s.change >= 0 ? 'text-emerald-400' : 'text-red-400'} text-[9px] sm:text-[10px]`}>
           {s.change >= 0 ? '+' : ''}{s.change.toFixed(2)}
         </div>
-        <div className={`col-span-1 text-right font-bold ${s.changePercent >= 0 ? 'text-emerald-400' : 'text-red-400'}`}>
+        <div className={`col-span-1 text-right font-bold ${s.changePercent >= 0 ? 'text-emerald-400' : 'text-red-400'} text-[9px] sm:text-[10px]`}>
           {s.changePercent >= 0 ? '+' : ''}{s.changePercent.toFixed(2)}%
         </div>
-        <div className="col-span-1 text-right text-slate-500">{currency}{(s.low || s.price).toFixed(0)} / {currency}{(s.high || s.price).toFixed(0)}</div>
-        <div className="col-span-1 text-right text-slate-500 truncate">{market === 'INDIAN' ? 'NSE' : 'NYSE'}</div>
+        <div className="col-span-1 text-right text-slate-500 text-[7px] sm:text-[10px]">{currency}{(s.low || s.price).toFixed(0)}/{currency}{(s.high || s.price).toFixed(0)}</div>
+        <div className="col-span-1 text-right text-slate-500 truncate text-[7px] sm:text-[10px]">{market === 'INDIAN' ? 'NSE' : 'NYSE'}</div>
       </div>
     );
   };
@@ -74,14 +74,14 @@ export default function StockMarketList() {
             {connectionStatus === 'drifting' && <span className="text-emerald-600 ml-2">~ smooth</span>}
           </p>
         </div>
-        <div className="flex items-center gap-3">
-          <input type="text" placeholder="Search ticker or name..." value={search}
+          <div className="flex items-center gap-2">
+          <input type="text" placeholder="Search ticker..." value={search}
             onChange={e => setSearch(e.target.value)}
-            className="bg-slate-950 border border-slate-800 rounded-lg px-3 py-1.5 text-[10px] font-mono text-white placeholder-slate-600 w-48 outline-none focus:border-emerald-500/50 transition-colors" />
+            className="bg-slate-950 border border-slate-800 rounded-lg px-2 sm:px-3 py-1 sm:py-1.5 text-[8px] sm:text-[10px] font-mono text-white placeholder-slate-600 w-28 sm:w-48 outline-none focus:border-emerald-500/50 transition-colors" />
           {/* eslint-disable-next-line @typescript-eslint/no-explicit-any */}
           <select value={sortBy} onChange={e => setSortBy(e.target.value as any)}
-            className="bg-slate-950 border border-slate-800 rounded-lg px-2 py-1.5 text-[9px] font-mono text-slate-400 outline-none focus:border-emerald-500/50">
-            <option value="changePercent">Sort: Movement</option>
+            className="bg-slate-950 border border-slate-800 rounded-lg px-1.5 sm:px-2 py-1 sm:py-1.5 text-[8px] sm:text-[9px] font-mono text-slate-400 outline-none focus:border-emerald-500/50">
+            <option value="changePercent">Sort: Move</option>
             <option value="ticker">Sort: Ticker</option>
             <option value="price">Sort: Price</option>
           </select>
@@ -99,26 +99,30 @@ export default function StockMarketList() {
             <span className={`h-1.5 w-1.5 rounded-full ${connectionStatus === 'disconnected' ? 'bg-red-500' : 'bg-emerald-500 animate-pulse'}`} /> {connectionStatus === 'disconnected' ? 'OFFLINE' : 'LIVE'}{connectionStatus === 'drifting' ? ' ~' : ''}
           </span>
         </div>
-        <div className="bg-slate-950/40 rounded-xl p-2">
-          <div className="grid grid-cols-8 gap-2 px-3 py-2 text-[8px] font-bold text-slate-600 uppercase tracking-wider font-mono border-b border-slate-800/50">
+        <div className="bg-slate-950/40 rounded-xl p-1 sm:p-2">
+          <div className="overflow-x-auto custom-scrollbar">
+          <div className="min-w-[550px]">
+          <div className="grid grid-cols-8 gap-1 sm:gap-2 px-2 sm:px-3 py-1.5 sm:py-2 text-[7px] sm:text-[8px] font-bold text-slate-600 uppercase tracking-wider font-mono border-b border-slate-800/50">
             <span className="col-span-1">Ticker</span>
             <span className="col-span-2">Name</span>
             <span className="col-span-1 text-right">Price</span>
             <span className="col-span-1 text-right">Change</span>
             <span className="col-span-1 text-right">%</span>
-            <span className="col-span-1 text-right">Day Range</span>
+            <span className="col-span-1 text-right">Range</span>
             <span className="col-span-1 text-right">Sector</span>
           </div>
-          <div className="max-h-[420px] overflow-y-auto custom-scrollbar">
+          <div className="max-h-[320px] sm:max-h-[420px] overflow-y-auto custom-scrollbar">
             {indianEntries.map(e => renderRow(e.ticker, e.market))}
             {indianEntries.length === 0 && (
               <div className="text-center text-[10px] text-slate-500 py-8 font-mono">Loading real data…</div>
             )}
           </div>
+          </div>
+          </div>
         </div>
       </div>
 
-      <div className="border border-slate-800 bg-slate-900/20 rounded-2xl p-5 backdrop-blur-sm">
+      <div className="border border-slate-800 bg-slate-900/20 rounded-2xl p-3 sm:p-5 backdrop-blur-sm">
         <div className="flex items-center justify-between mb-3 px-1">
           <div className="flex items-center gap-2">
             <span className="h-2.5 w-2.5 rounded-full bg-blue-500 animate-pulse-glow" />
@@ -129,21 +133,25 @@ export default function StockMarketList() {
             <span className={`h-1.5 w-1.5 rounded-full ${connectionStatus === 'disconnected' ? 'bg-red-500' : 'bg-emerald-500 animate-pulse'}`} /> {connectionStatus === 'disconnected' ? 'OFFLINE' : 'LIVE'}{connectionStatus === 'drifting' ? ' ~' : ''}
           </span>
         </div>
-        <div className="bg-slate-950/40 rounded-xl p-2">
-          <div className="grid grid-cols-8 gap-2 px-3 py-2 text-[8px] font-bold text-slate-600 uppercase tracking-wider font-mono border-b border-slate-800/50">
+        <div className="bg-slate-950/40 rounded-xl p-1 sm:p-2">
+          <div className="overflow-x-auto custom-scrollbar">
+          <div className="min-w-[550px]">
+          <div className="grid grid-cols-8 gap-1 sm:gap-2 px-2 sm:px-3 py-1.5 sm:py-2 text-[7px] sm:text-[8px] font-bold text-slate-600 uppercase tracking-wider font-mono border-b border-slate-800/50">
             <span className="col-span-1">Ticker</span>
             <span className="col-span-2">Name</span>
             <span className="col-span-1 text-right">Price</span>
             <span className="col-span-1 text-right">Change</span>
             <span className="col-span-1 text-right">%</span>
-            <span className="col-span-1 text-right">Day Range</span>
+            <span className="col-span-1 text-right">Range</span>
             <span className="col-span-1 text-right">Sector</span>
           </div>
-          <div className="max-h-[420px] overflow-y-auto custom-scrollbar">
+          <div className="max-h-[320px] sm:max-h-[420px] overflow-y-auto custom-scrollbar">
             {intlEntries.map(e => renderRow(e.ticker, e.market))}
             {intlEntries.length === 0 && (
               <div className="text-center text-[10px] text-slate-500 py-8 font-mono">Loading real data…</div>
             )}
+          </div>
+          </div>
           </div>
         </div>
       </div>

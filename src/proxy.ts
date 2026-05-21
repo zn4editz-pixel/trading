@@ -1,7 +1,7 @@
 import { NextResponse, type NextRequest } from 'next/server';
 
 export async function proxy(request: NextRequest) {
-  const isDashboard = request.nextUrl.pathname.startsWith('/dashboard');
+  const isDashboard = request.nextUrl.pathname.startsWith('/dashboard') || request.nextUrl.pathname.startsWith('/chart');
   const isLogin = request.nextUrl.pathname === '/login';
   const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const isDemoMode = process.env.NEXT_PUBLIC_DEMO_MODE === 'true';
@@ -42,4 +42,4 @@ export async function proxy(request: NextRequest) {
   return NextResponse.next();
 }
 
-export const config = { matcher: ['/dashboard/:path*', '/login'] };
+export const config = { matcher: ['/dashboard/:path*', '/chart/:path*', '/login'] };
