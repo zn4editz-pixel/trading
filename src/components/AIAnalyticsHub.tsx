@@ -16,6 +16,7 @@ import { addNewsEvents, getNewsFeed, classifySentiment } from '@/lib/newsStore';
 import { getMarketSession, getSessionTradingSignal, getDayOfWeekSignal, computeOvernightGap, interpretOvernightGap } from '@/lib/marketSession';
 import { classifyRegime, getRegimeRecommendation } from '@/lib/regimeClassifier';
 import { computePriceActionFeatures, computeVolumeFeatures } from '@/lib/featureEngineering';
+import { recordExperience, getDailyRecommendations, getTickerStats, findSimilarSetups, getExperienceAdjustedConfidence, getAllTickerStats, getOverallStats, type DailyRecommendation, type TickerStats, type PatternMatch } from '@/lib/aiExperienceEngine';
 
 const PREDICTION_TICKERS = ALL_TICKERS.map(t => ({
   ticker: t,
@@ -97,7 +98,7 @@ const PREDICTION_INTERVAL = 60000;
 export default function AIAnalyticsHub({ marketMode }: { marketMode: 'INDIAN' | 'INTERNATIONAL' }) {
   const { stocks, indices, connectionStatus, getHistory, historyLoading } = useMarketData();
   const isLive = connectionStatus !== 'disconnected';
-  const [activeModule, setActiveModule] = useState<'NEWS' | 'PREDICTIONS' | 'TRACK' | 'GEMS' | 'SIGNALS' | 'SESSION' | 'LEARNING'>('PREDICTIONS');
+  const [activeModule, setActiveModule] = useState<'NEWS' | 'PREDICTIONS' | 'TRACK' | 'GEMS' | 'SIGNALS' | 'SESSION' | 'DAILY' | 'LEARNING'>('PREDICTIONS');
   const [horizonFilter, setHorizonFilter] = useState<'SHORT' | 'LONG'>('SHORT');
   const [newsFeed, setNewsFeed] = useState<NewsItem[]>([]);
   const [predictions, setPredictions] = useState<(PredictionScore & { name: string; timeframe: string; probability: number })[]>([]);
@@ -111,8 +112,40 @@ export default function AIAnalyticsHub({ marketMode }: { marketMode: 'INDIAN' | 
   const [lastUpdated, setLastUpdated] = useState('');
   const [accuracyHistory, setAccuracyHistory] = useState<TrackPrediction[]>([]);
   const [mlModels, setMlModels] = useState<Record<string, MLModel>>({});
+  const [dailyRecs, setDailyRecs] = useState<DailyRecommendation[]>([]);
+  const [experienceStats, setExperienceStats] = useState({ totalPreds: 0, overallAcc: 0, tickerStats: [] as TickerStats[] });
+  const [learningCounter, setLearningCounter] = useState(0);
   const sessionState = useMemo(() => getMarketSession(), []);
   const sessionSignal = useMemo(() => getSessionTradingSignal(sessionState), [sessionState]);
+
+  // Auto-learning loop — runs every 30 seconds
+  useEffect(() => {
+    const timer = setInterval(() => {
+      const { recorded, analyzedViaAI } = recordExperience();
+      if (recorded > 0 || analyzedViaAI > 0) {
+        setLearningCounter(c => c + 1);
+      }
+    }, 30000);
+    return () => clearInterval(timer);
+  }, []);
+
+  // Update daily recommendations when prices or TA change
+  useEffect(() => {
+    const priceMap: Record<string, { price: number; name: string }> = {};
+    for (const ticker of ALL_SCAN_TICKERS) {
+      const s = stocks[ticker];
+      if (s?.price && s.price > 0) priceMap[ticker] = { price: s.price, name: s.name || ticker };
+    }
+    const recs = getDailyRecommendations(ALL_SCAN_TICKERS, priceMap, taData, {
+      sessionLabel: sessionState.sessionLabel,
+      dayOfWeek: sessionState.dayOfWeek,
+    });
+    setDailyRecs(recs.slice(0, 10));
+
+    const overall = getOverallStats();
+    const tickerStats = getAllTickerStats();
+    setExperienceStats({ totalPreds: overall.totalPredictions, overallAcc: overall.overallAccuracy, tickerStats });
+  }, [stocks, taData, sessionState, learningCounter]);
   const usedNewsRef = useRef<Set<string>>(new Set());
   const newsFeedRef = useRef(newsFeed);
   const lastPredictTimeRef = useRef(0);
@@ -612,6 +645,7 @@ export default function AIAnalyticsHub({ marketMode }: { marketMode: 'INDIAN' | 
         </div>
         <div className="flex bg-slate-950 p-1 border border-slate-800 rounded-xl gap-0.5 flex-wrap">
           {([
+            { key: 'DAILY', label: '📅 Daily' },
             { key: 'SESSION', label: '⏰ Session' },
             { key: 'NEWS', label: '📰 News' },
             { key: 'PREDICTIONS', label: '🔮 Predictions' },
@@ -627,6 +661,9 @@ export default function AIAnalyticsHub({ marketMode }: { marketMode: 'INDIAN' | 
           ))}
         </div>
       </div>
+
+      {/* DAILY MARKET PREDICTION */}
+      {activeModule === 'DAILY' && <DailyPredictionTab dailyRecs={dailyRecs} experienceStats={experienceStats} stocks={stocks} taData={taData} sessionState={sessionState} getHistory={getHistory} learningCounter={learningCounter} />}
 
       {/* SESSION SIGNALS */}
       {activeModule === 'SESSION' && (
@@ -1357,6 +1394,181 @@ function LearningTab() {
           <div className="text-3xl mb-2">🧠</div>
           <div className="text-[10px] font-mono text-slate-500">AI learning engine is waiting for resolved predictions.</div>
           <div className="text-[8px] font-mono text-slate-600 mt-1">As predictions expire and get resolved, the AI will analyze results and build statistical knowledge automatically.</div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function DailyPredictionTab({
+  dailyRecs, experienceStats, stocks, taData, sessionState, getHistory, learningCounter,
+}: {
+  dailyRecs: DailyRecommendation[]; experienceStats: { totalPreds: number; overallAcc: number; tickerStats: TickerStats[] };
+  stocks: Record<string, QuoteData>; taData: Record<string, TAIndicators>;
+  sessionState: ReturnType<typeof getMarketSession>; getHistory: (t: string) => OHLC[] | undefined; learningCounter: number;
+}) {
+  const dirColors: Record<string, string> = {
+    BULLISH: 'text-emerald-400 border-emerald-900/40 bg-emerald-950/20',
+    BEARISH: 'text-red-400 border-red-900/40 bg-red-950/20',
+    NEUTRAL: 'text-yellow-400 border-yellow-900/40 bg-yellow-950/20',
+  };
+  const recColors: Record<string, string> = {
+    BUY: 'bg-emerald-500/20 text-emerald-400 border-emerald-500/30',
+    SELL: 'bg-red-500/20 text-red-400 border-red-500/30',
+    HOLD: 'bg-yellow-500/20 text-yellow-400 border-yellow-500/30',
+  };
+  const dayName = ['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'][sessionState.dayOfWeek];
+
+  return (
+    <div className="space-y-3 animate-fade-in">
+      {/* AI Experience Summary */}
+      <div className="border border-slate-800 bg-slate-900/20 rounded-2xl p-5">
+        <div className="flex items-center justify-between mb-4">
+          <span className="text-[9px] uppercase font-bold text-slate-500 tracking-widest font-mono">🧠 AI Experience Engine</span>
+          <span className="text-[7px] font-mono text-slate-600 bg-slate-950 px-2 py-0.5 rounded-full border border-slate-800">
+            Auto-learning {learningCounter > 0 ? `· ${learningCounter} cycles` : '—'}
+          </span>
+        </div>
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-[8px] font-mono">
+          <div className="bg-slate-950/40 rounded-lg p-2.5 border border-slate-800/40 text-center">
+            <span className="text-slate-500 block">Predictions Stored</span>
+            <span className="text-white font-bold text-xs block mt-1">{experienceStats.totalPreds}</span>
+          </div>
+          <div className="bg-slate-950/40 rounded-lg p-2.5 border border-slate-800/40 text-center">
+            <span className="text-slate-500 block">Overall Accuracy</span>
+            <span className={`font-bold text-xs block mt-1 ${experienceStats.overallAcc > 55 ? 'text-emerald-400' : experienceStats.overallAcc > 40 ? 'text-yellow-400' : 'text-red-400'}`}>
+              {experienceStats.overallAcc.toFixed(1)}%
+            </span>
+          </div>
+          <div className="bg-slate-950/40 rounded-lg p-2.5 border border-slate-800/40 text-center">
+            <span className="text-slate-500 block">Tickers Tracked</span>
+            <span className="text-white font-bold text-xs block mt-1">{experienceStats.tickerStats.length}</span>
+          </div>
+          <div className="bg-slate-950/40 rounded-lg p-2.5 border border-slate-800/40 text-center">
+            <span className="text-slate-500 block">Today</span>
+            <span className="text-white font-bold text-xs block mt-1">{dayName}</span>
+          </div>
+        </div>
+      </div>
+
+      {/* Top ticker stats */}
+      {experienceStats.tickerStats.length > 0 && (
+        <div className="border border-slate-800 bg-slate-900/20 rounded-2xl p-5">
+          <div className="text-[9px] uppercase font-bold text-slate-500 tracking-widest font-mono mb-3">📊 AI Track Record by Ticker</div>
+          <div className="space-y-1 max-h-[180px] overflow-y-auto pr-1 custom-scrollbar">
+            {experienceStats.tickerStats.filter(s => s.total >= 2).slice(0, 15).map(s => (
+              <div key={s.ticker} className="flex items-center gap-2 text-[7px] font-mono bg-slate-950/30 rounded-lg p-2 border border-slate-800/30">
+                <span className="text-white font-bold w-14">{s.ticker}</span>
+                <div className="flex-1 bg-slate-800 rounded-full h-1.5">
+                  <div className={`h-full rounded-full ${s.accuracy > 60 ? 'bg-emerald-500' : s.accuracy > 40 ? 'bg-yellow-500' : 'bg-red-500'}`}
+                    style={{ width: `${s.accuracy}%` }} />
+                </div>
+                <span className={`w-10 text-right font-bold ${s.accuracy > 60 ? 'text-emerald-400' : s.accuracy > 40 ? 'text-yellow-400' : 'text-red-400'}`}>{s.accuracy}%</span>
+                <span className="text-slate-600 w-16">({s.total}x)</span>
+                <span className={`text-[6px] px-1 py-0.5 rounded ${s.trend === 'IMPROVING' ? 'bg-emerald-950/30 text-emerald-500' : s.trend === 'DECLINING' ? 'bg-red-950/30 text-red-500' : 'bg-slate-950/30 text-slate-500'}`}>{s.trend}</span>
+                <span className="text-slate-600">best: {s.bestRegime}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* Daily Recommendations */}
+      <div className="border border-slate-800 bg-slate-900/20 rounded-2xl p-5">
+        <div className="flex items-center justify-between mb-3">
+          <span className="text-[9px] uppercase font-bold text-slate-500 tracking-widest font-mono">📅 AI Daily Market Prediction</span>
+          <span className="text-[7px] font-mono text-slate-600">{dailyRecs.length} stocks analyzed</span>
+        </div>
+
+        {dailyRecs.length === 0 ? (
+          <div className="p-4 bg-slate-950/40 rounded-lg border border-slate-800/40 text-center">
+            <div className="text-2xl mb-1">📡</div>
+            <div className="text-[9px] font-mono text-slate-500">Waiting for market data...</div>
+          </div>
+        ) : (
+          <div className="space-y-2 max-h-[500px] overflow-y-auto pr-1 custom-scrollbar">
+            {dailyRecs.map(rec => {
+              const stock = stocks[rec.ticker];
+              const dirColor = dirColors[rec.direction] || 'text-slate-400';
+              const recType = rec.direction === 'BULLISH' ? 'BUY' : rec.direction === 'BEARISH' ? 'SELL' : 'HOLD';
+              const recColor = recColors[recType];
+              const pctUpside = rec.targetPrice > 0 && rec.entryPrice > 0
+                ? ((rec.targetPrice - rec.entryPrice) / rec.entryPrice * 100) : 0;
+
+              return (
+                <div key={rec.ticker} className="p-3 border border-slate-800/80 bg-slate-950/30 rounded-xl hover:bg-slate-950/50 transition-all">
+                  <div className="flex items-start justify-between flex-wrap gap-2">
+                    <div className="flex items-center gap-2">
+                      <span className="text-xs font-bold font-mono text-white">{rec.ticker}</span>
+                      <span className={`text-[8px] font-bold px-1.5 py-0.5 rounded-full ${recColor}`}>{recType}</span>
+                      <span className={`text-[8px] px-1.5 py-0.5 rounded-full border ${dirColor}`}>{rec.direction}</span>
+                      {stock && <span className="text-[8px] text-slate-400 font-mono">${stock.price.toFixed(2)}</span>}
+                    </div>
+                    <div className="flex items-center gap-2 text-[8px] font-mono">
+                      <span className="text-slate-500">Target:</span>
+                      <span className="font-bold text-white">${rec.targetPrice.toFixed(2)}</span>
+                      <span className={`font-bold ${pctUpside > 0 ? 'text-emerald-400' : pctUpside < 0 ? 'text-red-400' : 'text-slate-400'}`}>
+                        {pctUpside > 0 ? '+' : ''}{pctUpside.toFixed(1)}%
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Confidence with experience boost */}
+                  <div className="flex items-center gap-2 mt-2">
+                    <div className="flex-1">
+                      <div className="flex justify-between text-[7px] font-mono mb-0.5">
+                        <span className="text-emerald-400">Confidence {rec.confidence}%</span>
+                        {rec.experienceBoost > 0 && <span className="text-blue-400">+{rec.experienceBoost}% from experience</span>}
+                        {rec.experienceBoost < 0 && <span className="text-red-400">{rec.experienceBoost}% from experience</span>}
+                      </div>
+                      <div className="bg-slate-800 rounded-full h-1.5 flex">
+                        <div className="h-full rounded-full bg-emerald-500 transition-all" style={{ width: `${Math.max(0, Math.min(100, rec.confidence))}%` }} />
+                      </div>
+                    </div>
+                    <span className="text-[7px] text-slate-500 font-mono">{rec.regime.replace(/_/g, ' ')}</span>
+                    <span className="text-[7px] text-slate-500 font-mono">{rec.totalPatternMatches} patterns</span>
+                  </div>
+
+                  {/* Reasoning */}
+                  <div className="mt-1.5 text-[7px] font-mono text-slate-400 leading-relaxed">
+                    {rec.reasoning.map((r, i) => <span key={i}>{i > 0 && ' · '}{r}</span>)}
+                  </div>
+
+                  {/* Stop loss */}
+                  <div className="mt-1 text-[7px] font-mono text-slate-600">
+                    SL: ${rec.stopLoss.toFixed(2)} · Risk: {rec.entryPrice > 0 ? (Math.abs(rec.stopLoss - rec.entryPrice) / rec.entryPrice * 100).toFixed(1) : '0'}%
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+
+      {/* Pattern highlights */}
+      {dailyRecs.length > 0 && (
+        <div className="border border-slate-800 bg-slate-900/20 rounded-2xl p-5">
+          <div className="text-[9px] uppercase font-bold text-slate-500 tracking-widest font-mono mb-3">🔍 AI Pattern Discoveries</div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[7px] font-mono">
+            {dailyRecs.slice(0, 6).map(rec => {
+              const stats = getTickerStats(rec.ticker);
+              if (stats.total < 2) return null;
+              return (
+                <div key={rec.ticker} className="bg-slate-950/40 rounded-lg p-2.5 border border-slate-800/40">
+                  <span className="text-white font-bold">{rec.ticker}</span>
+                  <div className="text-slate-400 mt-1">
+                    {stats.bestRegime && <span>Best regime: {stats.bestRegime} · </span>}
+                    {stats.bestSession && <span>Best session: {stats.bestSession} · </span>}
+                    {stats.bestDay && <span>Best day: {stats.bestDay}</span>}
+                  </div>
+                  <div className="text-slate-500 mt-0.5">
+                    {stats.total} predictions · {stats.accuracy}% acc · trend {stats.trend}
+                    {stats.avgReturn > 0 ? ` · avg +${stats.avgReturn}%` : stats.avgReturn < 0 ? ` · avg ${stats.avgReturn}%` : ''}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
         </div>
       )}
     </div>
