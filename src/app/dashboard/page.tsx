@@ -9,6 +9,7 @@ import TradingChart from '@/components/TradingChart';
 import AIAnalyticsHub from '@/components/AIAnalyticsHub';
 import SavingsEngine from '@/components/SavingsEngine';
 import EndOfDayReport from '@/components/EndOfDayReport';
+import LearningProgress from '@/components/LearningProgress';
 import AISelfLearningLoop from '@/components/AISelfLearningLoop';
 
 const StockMarketList = dynamic(() => import('@/components/StockMarketList'), {
@@ -158,6 +159,8 @@ function WorkspaceView() {
           </div>
 
           <EndOfDayReport />
+
+          <LearningProgress />
 
           {/* Fullscreen chart link */}
           <Link href="/chart"
