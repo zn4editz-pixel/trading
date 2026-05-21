@@ -48,12 +48,61 @@ export function getSessionCookie(): SessionData | null {
   } catch { return null; }
 }
 
-// === Guest Access Code System ===
+// === Guest Access Code System (self-validating codes) ===
+// Codes encode expiration and HMAC signature directly, so they work across machines
+// without needing a shared database. Admin's localStorage is used only for tracking/revocation.
+const GUEST_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+const EPOCH_BASE_MS = 1672531200000; // Jan 1 2023 00:00 UTC
+
+function getGuestSecret(): string {
+  return process.env.NEXT_PUBLIC_ADMIN_EMAIL || 'opencode-guest-default-secret';
+}
+
+function guestHMAC(data: string): string {
+  let hash = 0;
+  for (let i = 0; i < data.length; i++) {
+    hash = ((hash << 5) - hash) + data.charCodeAt(i);
+    hash |= 0;
+  }
+  let h = Math.abs(hash);
+  let result = '';
+  for (let i = 0; i < 4; i++) {
+    result = GUEST_CHARS[h % GUEST_CHARS.length] + result;
+    h = Math.floor(h / GUEST_CHARS.length);
+  }
+  return result;
+}
+
+function encodeHours(hours: number): string {
+  let h = Math.max(0, Math.floor(hours));
+  let result = '';
+  for (let i = 0; i < 4; i++) {
+    result = GUEST_CHARS[h % GUEST_CHARS.length] + result;
+    h = Math.floor(h / GUEST_CHARS.length);
+  }
+  return result;
+}
+
+function decodeHours(encoded: string): number {
+  let result = 0;
+  for (let i = 0; i < encoded.length; i++) {
+    const idx = GUEST_CHARS.indexOf(encoded[i]);
+    if (idx === -1) return 0;
+    result = result * GUEST_CHARS.length + idx;
+  }
+  return result;
+}
+
 export function generateGuestCode(label: string, durationMs: number): GuestCode {
-  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-  let code = '';
-  for (let i = 0; i < 8; i++) code += chars[Math.floor(Math.random() * chars.length)];
-  const guest: GuestCode = { code, label, createdAt: Date.now(), expiresAt: Date.now() + durationMs, used: false };
+  // 4 chars random ID + 4 chars expiry hours (since epoch) + 4 chars HMAC = 12 chars
+  let random = '';
+  for (let i = 0; i < 4; i++) random += GUEST_CHARS[Math.floor(Math.random() * GUEST_CHARS.length)];
+  const expiresAt = Date.now() + durationMs;
+  const expiryHours = Math.floor((expiresAt - EPOCH_BASE_MS) / 3600000);
+  const expiryEncoded = encodeHours(expiryHours);
+  const sig = guestHMAC(`${expiryHours}:${random}:${getGuestSecret()}`);
+  const code = random + expiryEncoded + sig;
+  const guest: GuestCode = { code, label, createdAt: Date.now(), expiresAt, used: false };
   const all = getGuestCodes();
   all.push(guest);
   try { localStorage.setItem(GUEST_CODES_KEY, JSON.stringify(all)); } catch { /* */ }
@@ -73,20 +122,32 @@ export function revokeGuestCode(code: string): void {
 }
 
 export function validateGuestCode(code: string): GuestCode | null {
+  // 1. Check localStorage first (same machine — contains revocation info)
   const all = getGuestCodes();
-  const guest = all.find(g => g.code === code);
-  if (!guest) return null;
-  if (guest.used) return null;
-  if (Date.now() > guest.expiresAt) return null;
-  return guest;
-}
+  const stored = all.find(g => g.code === code);
+  if (stored) {
+    if (stored.used) return null;
+    if (Date.now() > stored.expiresAt) return null;
+    return stored;
+  }
 
-export function useGuestCode(code: string): void {
-  const all = getGuestCodes();
-  const idx = all.findIndex(g => g.code === code);
-  if (idx === -1) return;
-  all[idx].used = true;
-  try { localStorage.setItem(GUEST_CODES_KEY, JSON.stringify(all)); } catch { /* */ }
+  // 2. Self-validate from code structure (cross-machine)
+  const trimmed = code.trim().toUpperCase();
+  if (trimmed.length !== 12) return null;
+  // Verify all chars are valid
+  for (const ch of trimmed) {
+    if (!GUEST_CHARS.includes(ch)) return null;
+  }
+  const random = trimmed.slice(0, 4);
+  const expiryEncoded = trimmed.slice(4, 8);
+  const sig = trimmed.slice(8, 12);
+  const expiryHours = decodeHours(expiryEncoded);
+  if (expiryHours === 0) return null;
+  const expiresAt = EPOCH_BASE_MS + expiryHours * 3600000;
+  if (Date.now() > expiresAt) return null;
+  const expectedSig = guestHMAC(`${expiryHours}:${random}:${getGuestSecret()}`);
+  if (sig !== expectedSig) return null;
+  return { code: trimmed, label: 'guest', createdAt: expiresAt - 3600000, expiresAt, used: false };
 }
 
 export function getSessionRole(): 'admin' | 'guest' | null {

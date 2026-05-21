@@ -1,7 +1,7 @@
 'use client';
 import React, { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
-import { loginWithSupabase, createSessionCookie, logActivity, validateGuestCode, useGuestCode } from '@/lib/sessionManager';
+import { loginWithSupabase, createSessionCookie, logActivity, validateGuestCode } from '@/lib/sessionManager';
 
 const ADMIN_EMAIL = process.env.NEXT_PUBLIC_ADMIN_EMAIL || 'admin@ai-trader.com';
 const ADMIN_PASSWORD = process.env.NEXT_PUBLIC_ADMIN_PASSWORD || 'admin@123';
@@ -64,7 +64,6 @@ export default function LoginPage() {
     if (!trimmed) { setErr('Enter your access code.'); return; }
     const guest = validateGuestCode(trimmed);
     if (!guest) { setErr('Invalid or expired access code. Contact the admin.'); return; }
-    useGuestCode(trimmed);
     createSessionCookie({ email: `guest:${guest.label}`, loginTime: Date.now(), expiresAt: guest.expiresAt, role: 'guest' });
     logActivity('guest_login', `Guest ${guest.label} via code ${trimmed}`);
     router.push('/dashboard');
@@ -188,9 +187,9 @@ export default function LoginPage() {
               <div>
                 <label className="text-[9px] font-mono text-slate-500 uppercase tracking-wider block mb-1.5">Access Code</label>
                 <input type="text" value={guestCode} onChange={e => setGuestCode(e.target.value.toUpperCase())}
-                  placeholder="XXXXXXXX"
-                  maxLength={8}
-                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-3 text-xs font-mono text-white placeholder-slate-700 text-center tracking-[0.5em] focus:outline-none focus:border-emerald-500/50 focus:ring-1 focus:ring-emerald-500/20 transition-all uppercase"
+                  placeholder="XXXXXXXXXXXX"
+                  maxLength={12}
+                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-3 text-xs font-mono text-white placeholder-slate-700 text-center tracking-[0.3em] focus:outline-none focus:border-emerald-500/50 focus:ring-1 focus:ring-emerald-500/20 transition-all uppercase"
                   required />
               </div>
 
@@ -198,7 +197,7 @@ export default function LoginPage() {
                 <div className="bg-red-950/30 border border-red-800/40 rounded-xl p-3 text-[10px] font-mono text-red-400 text-center">{err}</div>
               )}
 
-              <button onClick={handleGuestLogin} disabled={guestCode.length < 8}
+              <button onClick={handleGuestLogin} disabled={guestCode.trim().length < 12}
                 className="w-full bg-blue-600 hover:bg-blue-500 disabled:opacity-50 disabled:cursor-not-allowed text-white text-xs font-bold font-mono py-3 rounded-xl transition-all duration-200 shadow-lg shadow-blue-900/30 hover:shadow-blue-900/50">
                 Enter Guest Dashboard
               </button>
