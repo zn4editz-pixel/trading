@@ -325,7 +325,7 @@ export function compareMLvsRuleBased(candles: OHLC[]): ABTestResult | null {
 
 function runRuleBasedBacktest(candles: OHLC[]): Trade[] {
   const trades: Trade[] = [];
-  let capital = 100000;
+  const capital = 100000;
   const posSize = capital * 0.25;
   const closes = candles.map(c => c.close);
 

@@ -1,8 +1,9 @@
 'use client';
 import React, { useMemo, useRef, useState, useEffect } from 'react';
 import { useMarketData, type QuoteData } from '@/lib/MarketDataContext';
-import { calculateIndicators, buildCandleHistory, type OHLC, type TAIndicators } from '@/lib/technicalAnalysis';
+import { calculateIndicators, generatePrediction, buildCandleHistory, type PredictionScore } from '@/lib/technicalAnalysis';
 import { addPredictions, getExpiryDate } from '@/lib/predictionStore';
+import { ALL_TICKERS, INTERNATIONAL_TICKERS, getTickerName } from '@/lib/marketConfig';
 
 interface DayPrediction {
   date: string; day: string; time: string; ticker: string; name: string;
@@ -10,8 +11,12 @@ interface DayPrediction {
   confidence: number; catalyst: string; reasoning: string;
 }
 
+const DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+const TIMES = ['09:15 AM', '10:30 AM', '01:15 PM', '09:30 AM', '11:00 AM', '02:00 PM', '09:00 AM', '12:00 PM', '03:30 PM', '10:45 AM', '01:30 PM', '03:00 PM', '10:00 AM', '11:30 AM', '06:00 PM', '08:00 PM'];
+
+const PREDICTION_TICKERS = ALL_TICKERS.filter(t => !INTERNATIONAL_TICKERS.includes(t) || ['AAPL','MSFT','GOOGL','AMZN','NVDA','META','TSLA','JPM','V'].includes(t)).slice(0, 28);
+
 function getNextWeekDates(): { date: string; day: string }[] {
-  const days = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
   const result: { date: string; day: string }[] = [];
   const today = new Date();
   const dayOfWeek = today.getDay();
@@ -21,130 +26,87 @@ function getNextWeekDates(): { date: string; day: string }[] {
     const d = new Date(today);
     d.setDate(today.getDate() + daysUntilNextMonday + i);
     result.push({
-      day: days[d.getDay()],
+      day: DAY_NAMES[d.getDay()],
       date: d.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }),
     });
   }
   return result;
 }
 
-function getPrice(stocks: Record<string, { price: number }>, ticker: string, fallback: number): number {
-  const s = stocks[ticker];
-  return s?.price && s.price > 0 ? s.price : fallback;
+function generateReasoning(score: PredictionScore): { catalyst: string; reasoning: string } {
+  const reasons = score.reasoning;
+  const keyFactors = reasons.slice(0, 3).join('. ');
+  const dir = score.direction;
+  const signalType = score.confidence >= 60 ? 'strong' : score.confidence >= 45 ? 'moderate' : 'cautious';
+  const trendDesc = score.trendStrength > 30 ? 'with strong trend confirmation' : 'with developing momentum';
+  const volNote = score.volatilityRisk > 25 ? 'Increased volatility — position sizing advisable.' : 'Volatility within normal range.';
+  const catalyst = `${dir} setup — ${score.regime} regime, ${score.trendStrength.toFixed(0)} trend strength`;
+  const reasoning = `TA-based ${signalType} ${dir.toLowerCase()} signal ${trendDesc}. ${keyFactors}. ${volNote} Risk level: ${score.riskLevel}.`;
+  return { catalyst, reasoning };
 }
-
-interface PredictionMeta {
-  time: string; ticker: string; name: string; direction: 'BULLISH' | 'BEARISH' | 'NEUTRAL';
-  confidence: number; catalyst: string; reasoning: string;
-  targetPct: number; stopPct: number; fallbackPrice: number;
-}
-
-const PREDICTION_POOL_META: { [day: string]: PredictionMeta[] } = {
-  Monday: [
-    { time: '09:15 AM', ticker: 'RELIANCE', name: 'Reliance Industries Ltd', direction: 'BULLISH', confidence: 85, catalyst: 'Jio Q4 subscriber addition beat', reasoning: 'Weekend positive carryover from telecom tariff hike announcement. Opening above VWAP confirms bullish momentum for the session.', targetPct: 0.048, stopPct: 0.024, fallbackPrice: 2910 },
-    { time: '10:30 AM', ticker: 'NVDA', name: 'NVIDIA Corporation', direction: 'BULLISH', confidence: 88, catalyst: 'AI chip export relaxation rumors', reasoning: 'Pre-market futures indicate strong buying. Blackwell GPU demand news expected to drive institutional accumulation.', targetPct: 0.045, stopPct: 0.023, fallbackPrice: 880 },
-    { time: '01:15 PM', ticker: 'HDFCBANK', name: 'HDFC Bank Ltd', direction: 'NEUTRAL', confidence: 65, catalyst: 'NIM data release', reasoning: 'Consolidation phase after recent run-up. Awaiting NIM data — breakout only above 1715 with volume confirmation.', targetPct: 0.018, stopPct: 0.015, fallbackPrice: 1690 },
-  ],
-  Tuesday: [
-    { time: '09:30 AM', ticker: 'TCS', name: 'Tata Consultancy Services', direction: 'BULLISH', confidence: 82, catalyst: 'US client deal wins announcement', reasoning: 'Large deal TCV momentum continues. Technical breakout above 50-day EMA with RSI divergence favoring upside.', targetPct: 0.034, stopPct: 0.017, fallbackPrice: 4140 },
-    { time: '11:00 AM', ticker: 'TSLA', name: 'Tesla Inc', direction: 'BEARISH', confidence: 78, catalyst: 'EU tariff escalation fears', reasoning: 'Resistance at 250 holding firm. Delivery whisper numbers disappointing. Short-term put positioning elevated.', targetPct: -0.069, stopPct: 0.028, fallbackPrice: 245 },
-    { time: '02:00 PM', ticker: 'SBIN', name: 'State Bank of India', direction: 'BULLISH', confidence: 76, catalyst: 'Credit growth data beat', reasoning: 'PSU banking sector momentum intact. Strong support at 830 with accumulation visible in option chain.', targetPct: 0.036, stopPct: 0.018, fallbackPrice: 840 },
-  ],
-  Wednesday: [
-    { time: '09:00 AM', ticker: 'MSFT', name: 'Microsoft Corporation', direction: 'BULLISH', confidence: 90, catalyst: 'Azure revenue beat expectations', reasoning: 'Cloud earnings acceleration driving analyst upgrades. Copilot adoption metrics strong across enterprise segment.', targetPct: 0.047, stopPct: 0.024, fallbackPrice: 425 },
-    { time: '12:00 PM', ticker: 'INFY', name: 'Infosys Ltd', direction: 'BULLISH', confidence: 80, catalyst: 'GenAI deal pipeline expansion', reasoning: 'IT sector seeing renewed FII interest. GenAI consulting engagements up 40% QoQ. Attractive valuation at 24x PE.', targetPct: 0.036, stopPct: 0.020, fallbackPrice: 1525 },
-    { time: '03:30 PM', ticker: 'AAPL', name: 'Apple Inc', direction: 'BEARISH', confidence: 72, catalyst: 'iPhone order cuts in China', reasoning: 'Supply chain checks indicate softer demand. Resistance clusters at 230. Short-term bear flag pattern forming on 4H chart.', targetPct: -0.035, stopPct: 0.022, fallbackPrice: 226 },
-  ],
-  Thursday: [
-    { time: '09:15 AM', ticker: 'BAJFINANCE', name: 'Bajaj Finance Ltd', direction: 'BULLISH', confidence: 84, catalyst: 'AUM growth data', reasoning: 'NBFC sector riding on credit demand tailwinds. Strong quarterly AUM growth of 28% YoY. Technical breakout from consolidation.', targetPct: 0.033, stopPct: 0.017, fallbackPrice: 7260 },
-    { time: '10:45 AM', ticker: 'AMZN', name: 'Amazon.com Inc', direction: 'BULLISH', confidence: 86, catalyst: 'AWS re:Invent announcements', reasoning: 'Cloud spending rebound accelerating. AWS growth re-accelerating to 18% YoY. Advertising revenue growth of 25% adds tailwind.', targetPct: 0.060, stopPct: 0.030, fallbackPrice: 200 },
-    { time: '01:30 PM', ticker: 'MARUTI', name: 'Maruti Suzuki India', direction: 'NEUTRAL', confidence: 60, catalyst: 'Monthly sales data', reasoning: 'Auto sector mixed signals. Rural demand improving but urban softening. Wait for monthly sales number before directional bias.', targetPct: 0.021, stopPct: 0.013, fallbackPrice: 11850 },
-  ],
-  Friday: [
-    { time: '09:30 AM', ticker: 'GOOGL', name: 'Alphabet Inc', direction: 'BULLISH', confidence: 83, catalyst: 'Cloud revenue acceleration', reasoning: 'Google Cloud growth of 35% YoY driving margin expansion. Search revenue resilient. Anti-trust overhang partially priced in.', targetPct: 0.057, stopPct: 0.028, fallbackPrice: 176 },
-    { time: '12:00 PM', ticker: 'ITC', name: 'ITC Ltd', direction: 'BULLISH', confidence: 77, catalyst: 'FMCG margin expansion', reasoning: 'Defensive buying expected ahead of weekend. FMCG segment EBITDA margins crossing 18% for first time. Strong dividend yield support.', targetPct: 0.031, stopPct: 0.018, fallbackPrice: 448 },
-    { time: '03:00 PM', ticker: 'META', name: 'Meta Platforms Inc', direction: 'BEARISH', confidence: 69, catalyst: 'EU regulatory fine fears', reasoning: 'Profit booking before weekend as regulatory headwinds intensify. Resistance at 515 holding. Week-high already made.', targetPct: -0.039, stopPct: 0.029, fallbackPrice: 510 },
-  ],
-  Saturday: [
-    { time: '10:00 AM', ticker: 'ICICIBANK', name: 'ICICI Bank Ltd', direction: 'BULLISH', confidence: 74, catalyst: 'Weekend positional build-up', reasoning: 'Smart money accumulating ahead of potential Monday gap-up. Strongest bank NIM trajectory among peers. Low risk-reward setup.', targetPct: 0.032, stopPct: 0.018, fallbackPrice: 1095 },
-    { time: '11:30 AM', ticker: 'WMT', name: 'Walmart Inc', direction: 'BULLISH', confidence: 81, catalyst: 'Consumer spending data', reasoning: 'Retail giant benefitting from trading down trend. E-commerce growth of 23%. Defensive positioning ahead of weekend volatility.', targetPct: 0.039, stopPct: 0.022, fallbackPrice: 179 },
-  ],
-  Sunday: [
-    { time: '06:00 PM', ticker: 'TITAN', name: 'Titan Company Ltd', direction: 'BULLISH', confidence: 71, catalyst: 'Wedding season demand', reasoning: 'Indian wedding season jewelry demand surging. Same-store sales growth of 18% expected. Technical breakout from consolidation range.', targetPct: 0.032, stopPct: 0.015, fallbackPrice: 3430 },
-    { time: '08:00 PM', ticker: 'V', name: 'Visa Inc', direction: 'NEUTRAL', confidence: 55, catalyst: 'Weekend low liquidity', reasoning: 'Sunday session low liquidity — tight range expected. Avoid large positions. SWIFT alternative news may cause noise.', targetPct: 0.017, stopPct: 0.014, fallbackPrice: 286 },
-  ],
-};
 
 export default function WeeklyPredictions() {
   const { stocks, connectionStatus, getHistory } = useMarketData();
-  const isLive = connectionStatus !== 'disconnected';
   const weekDates = getNextWeekDates();
-  const [taCache, setTaCache] = useState<Record<string, TAIndicators>>({});
+  const [allPredictions, setAllPredictions] = useState<Record<string, PredictionScore>>({});
   const lastComputeRef = useRef(0);
   const lastWeeklyHashRef = useRef('');
 
-  // Compute TA for all unique tickers, throttled to 60s
+  // Generate real TA-driven predictions for all tickers, throttled to 60s
   useEffect(() => {
     const now = Date.now();
     if (now - lastComputeRef.current < 60000) return;
     lastComputeRef.current = now;
 
-    const allTickers = new Set<string>();
-    for (const metas of Object.values(PREDICTION_POOL_META)) {
-      for (const m of metas) allTickers.add(m.ticker);
-    }
     const priceMap = stocks as Record<string, QuoteData>;
-    const newTa: Record<string, TAIndicators> = {};
+    const hasRealPrices = Object.values(priceMap).some(s => s?.price > 0);
+    if (!hasRealPrices) return;
 
-    for (const ticker of allTickers) {
-      const hist = getHistory(ticker);
+    const newPreds: Record<string, PredictionScore> = {};
+
+    for (const ticker of PREDICTION_TICKERS) {
       const current = priceMap[ticker];
-      if (!hist || hist.length < 50 || !current || current.price <= 0) continue;
+      if (!current || current.price <= 0) continue;
+      const hist = getHistory(ticker);
+      if (!hist || hist.length < 50) continue;
       const candles = buildCandleHistory(hist, current.price, current.volume, current.prevClose);
-      if (candles.length >= 50) {
-        const ta = calculateIndicators(candles);
-        if (ta) newTa[ticker] = ta;
-      }
+      if (candles.length < 50) continue;
+      const ta = calculateIndicators(candles);
+      if (!ta) continue;
+      const pred = generatePrediction(ticker, current.price, ta);
+      newPreds[ticker] = pred;
     }
-    setTaCache(newTa);
+    queueMicrotask(() => { setAllPredictions(newPreds); });
   }, [stocks, getHistory]);
 
   const predictionPools = useMemo((): { [day: string]: DayPrediction[] } => {
     const pools: { [day: string]: DayPrediction[] } = {};
-    for (const [day, metas] of Object.entries(PREDICTION_POOL_META)) {
-      pools[day] = metas.map(m => {
-        const realPrice = getPrice(stocks, m.ticker, m.fallbackPrice);
-        const entry = realPrice;
-        const ta = taCache[m.ticker];
+    const entries = Object.entries(allPredictions)
+      .filter(([, p]) => p.direction !== 'NEUTRAL' && p.confidence >= 35)
+      .sort((a, b) => b[1].confidence - a[1].confidence);
 
-        let targetPct = m.targetPct;
-        let stopPct = m.stopPct;
-        let adjConfidence = m.confidence;
-
-        if (ta) {
-          const atrPct = ta.atr / entry;
-          const rsiFactor = ta.rsi > 50 && ta.rsi < 70 ? 1.2 : ta.rsi > 70 ? 0.7 : ta.rsi < 30 ? 1.5 : 1.0;
-          const adxFactor = ta.adx > 25 ? 1.3 : 1.0;
-          targetPct = (m.direction === 'BULLISH' ? 1 : m.direction === 'BEARISH' ? -1 : 0) * atrPct * 3 * rsiFactor * adxFactor;
-          stopPct = atrPct * 1.8 * adxFactor;
-          adjConfidence = Math.min(65, Math.round(m.confidence * 0.6 + (ta.adx * 0.4)));
-        }
-
-        const target = parseFloat((entry * (1 + targetPct)).toFixed(2));
-        const stopLoss = m.direction === 'BULLISH'
-          ? parseFloat((entry * (1 - stopPct)).toFixed(2))
-          : m.direction === 'BEARISH'
-          ? parseFloat((entry * (1 + stopPct)).toFixed(2))
-          : parseFloat((entry * (1 - stopPct)).toFixed(2));
-        return {
-          date: '', day, time: m.time, ticker: m.ticker, name: m.name,
-          direction: m.direction, entry, target, stopLoss,
-          confidence: adjConfidence, catalyst: m.catalyst, reasoning: m.reasoning,
-        };
+    let timeIdx = 0;
+    for (const [ticker, pred] of entries) {
+      const dayIdx = PREDICTION_TICKERS.indexOf(ticker) % 7;
+      const day = DAY_NAMES[dayIdx];
+      if (!pools[day]) pools[day] = [];
+      const count = pools[day].length;
+      if (count >= 4) continue;
+      const stopLoss = pred.direction === 'BULLISH'
+        ? parseFloat((pred.entryPrice * (1 - (pred.volatilityRisk / 100) * 0.5)).toFixed(2))
+        : pred.direction === 'BEARISH'
+        ? parseFloat((pred.entryPrice * (1 + (pred.volatilityRisk / 100) * 0.5)).toFixed(2))
+        : parseFloat((pred.entryPrice * 0.98).toFixed(2));
+      const { catalyst, reasoning } = generateReasoning(pred);
+      pools[day].push({
+        date: '', day, time: TIMES[timeIdx % TIMES.length], ticker, name: getTickerName(ticker),
+        direction: pred.direction, entry: pred.entryPrice, target: pred.targetPrice, stopLoss,
+        confidence: pred.confidence, catalyst, reasoning,
       });
+      timeIdx++;
     }
     return pools;
-  }, [stocks, taCache]);
+  }, [allPredictions]);
 
   // Record predictions to trust store — throttled with hash dedup
   useEffect(() => {

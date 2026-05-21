@@ -144,7 +144,7 @@ export function MarketDataProvider({ children }: { children: React.ReactNode }) 
         setConnectionStatus('drifting');
       }
     }
-  }, [isDrifting]);
+  }, []);
   /* eslint-enable @typescript-eslint/no-explicit-any */
 
   // Fetch real data every 10 seconds
@@ -157,7 +157,7 @@ export function MarketDataProvider({ children }: { children: React.ReactNode }) 
 
   // Manage drift timer: only runs when isLive is true, freezes when disconnected
   const isLiveRef = useRef(isLive);
-  isLiveRef.current = isLive;
+  useEffect(() => { isLiveRef.current = isLive; }, [isLive]);
 
   useEffect(() => {
     function clearDrift() {

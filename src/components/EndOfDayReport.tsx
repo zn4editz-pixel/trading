@@ -4,37 +4,31 @@ import { getAllPredictions, computeTrustMetrics, type StoredPrediction, type Tru
 
 export default function EndOfDayReport() {
   const [showReport, setShowReport] = useState(false);
-  const [reportDate, setReportDate] = useState('');
+
   const [totalPreds, setTotalPreds] = useState(0);
   const [pendingCount, setPendingCount] = useState(0);
 
   useEffect(() => {
-    try {
-      const { getAllPredictions } = require('@/lib/predictionStore');
-      const check = () => {
-        try {
-          const all = getAllPredictions();
-          setTotalPreds(all.length);
-          setPendingCount(all.filter((p: any) => !p.resolved).length);
-        } catch {}
-      };
-      check();
-      const t = setInterval(check, 10000);
-      return () => clearInterval(t);
-    } catch {}
+    const check = () => {
+      try {
+        const all = getAllPredictions();
+        setTotalPreds(all.length);
+        setPendingCount(all.filter(p => !p.resolved).length);
+      } catch {}
+    };
+    check();
+    const t = setInterval(check, 10000);
+    return () => clearInterval(t);
   }, []);
 
-  useEffect(() => {
+  const reportDate = useMemo(() => {
     const now = new Date();
     const hours = now.getHours();
     const mins = now.getMinutes();
     if (hours > 15 || (hours === 15 && mins >= 30)) {
-      const d = now.toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', year: 'numeric' });
-      setReportDate(d);
-    } else {
-      const d = new Date(now.getTime() - 86400000).toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', year: 'numeric' });
-      setReportDate(d);
+      return now.toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', year: 'numeric' });
     }
+    return new Date(now.getTime() - 86400000).toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', year: 'numeric' });
   }, []);
 
   const todaysResolved = useMemo(() => {
@@ -111,7 +105,7 @@ export default function EndOfDayReport() {
           {/* Today's predictions breakdown */}
           {todaysResolved.length > 0 && (
             <div>
-              <div className="text-[8px] font-bold text-slate-500 uppercase tracking-wider mb-2 font-mono">Today's Resolved Predictions</div>
+              <div className="text-[8px] font-bold text-slate-500 uppercase tracking-wider mb-2 font-mono">Today&apos;s Resolved Predictions</div>
               <div className="grid grid-cols-3 gap-2 mb-3">
                 <div className="bg-emerald-950/30 border border-emerald-900/40 rounded-lg p-2.5 text-center">
                   <div className="text-[16px] font-bold font-mono text-emerald-400">{correct}</div>
@@ -129,7 +123,7 @@ export default function EndOfDayReport() {
 
               <div className="bg-slate-950/50 rounded-lg p-3">
                 <div className="flex items-center justify-between mb-2">
-                  <span className="text-[8px] font-mono text-slate-500">Today's Accuracy</span>
+                  <span className="text-[8px] font-mono text-slate-500">Today&apos;s Accuracy</span>
                   <span className={`text-[11px] font-bold font-mono ${todayAccuracy >= 60 ? 'text-emerald-400' : 'text-red-400'}`}>{todayAccuracy}%</span>
                 </div>
                 <div className="w-full bg-slate-800 rounded-full h-1.5">

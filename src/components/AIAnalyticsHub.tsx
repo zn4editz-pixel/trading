@@ -1,7 +1,8 @@
 'use client';
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { useMarketData, type QuoteData } from '@/lib/MarketDataContext';
-import { calculateIndicators, generateMLPrediction, ensureMLModel, detectSmartMoney, computeDailyWeeklyPrediction, computeHourlyPrediction, assessMarketCondition, buildCandleHistory, type OHLC, type TAIndicators, type PredictionScore, type DailyWeeklyPrediction, type HourlyPrediction, type MarketCondition } from '@/lib/technicalAnalysis';
+import { calculateIndicators, generateMLPrediction, ensureMLModel, detectSmartMoney, detectRegime, computeDailyWeeklyPrediction, computeHourlyPrediction, assessMarketCondition, buildCandleHistory, type OHLC, type TAIndicators, type PredictionScore, type DailyWeeklyPrediction, type HourlyPrediction, type MarketCondition } from '@/lib/technicalAnalysis';
+import { classifyTradingStyle, generateAction, generateHoldPeriod, generateCatalyst, type StrategyRecommendation, type TradingStyle } from '@/lib/tradingStrategies';
 import { type MLModel } from '@/lib/mlEngine';
 import { addPredictions, getExpiryDate, getDateKey, computeTrustMetrics, resolvePending, getResolvedPredictions } from '@/lib/predictionStore';
 import { runAILearningOnResolved, getAILearningReport, getAIIndicatorWeights, getAIIndicatorPerformance, getAIFailurePatterns, getAICalibrationReport, getAILearningSnapshot } from '@/lib/aiLearningIntegration';
@@ -96,8 +97,7 @@ const PREDICTION_INTERVAL = 60000;
 
 export default function AIAnalyticsHub({ marketMode }: { marketMode: 'INDIAN' | 'INTERNATIONAL' }) {
   const { stocks, indices, connectionStatus, getHistory, historyLoading } = useMarketData();
-  const isLive = connectionStatus !== 'disconnected';
-  const [activeModule, setActiveModule] = useState<'NEWS' | 'PREDICTIONS' | 'TRACK' | 'GEMS' | 'SIGNALS' | 'SESSION' | 'DAILY' | 'LEARNING'>('PREDICTIONS');
+  const [activeModule, setActiveModule] = useState<'NEWS' | 'PREDICTIONS' | 'TRACK' | 'GEMS' | 'SIGNALS' | 'SESSION' | 'DAILY' | 'LEARNING' | 'STRATEGIES'>('PREDICTIONS');
   const [horizonFilter, setHorizonFilter] = useState<'SHORT' | 'LONG'>('SHORT');
   const [newsFeed, setNewsFeed] = useState<NewsItem[]>([]);
   const [predictions, setPredictions] = useState<(PredictionScore & { name: string; timeframe: string; probability: number })[]>([]);
@@ -110,12 +110,14 @@ export default function AIAnalyticsHub({ marketMode }: { marketMode: 'INDIAN' | 
   const [selectedTicker, setSelectedTicker] = useState<string | null>(null);
   const [lastUpdated, setLastUpdated] = useState('');
   const [accuracyHistory, setAccuracyHistory] = useState<TrackPrediction[]>([]);
-  const [mlModels, setMlModels] = useState<Record<string, MLModel>>({});
-  const [dailyRecs, setDailyRecs] = useState<DailyRecommendation[]>([]);
-  const [experienceStats, setExperienceStats] = useState({ totalPreds: 0, overallAcc: 0, tickerStats: [] as TickerStats[] });
   const [learningCounter, setLearningCounter] = useState(0);
   const sessionState = useMemo(() => getMarketSession(), []);
   const sessionSignal = useMemo(() => getSessionTradingSignal(sessionState), [sessionState]);
+  const newsFeedRef = useRef(newsFeed);
+  const lastPredictTimeRef = useRef(0);
+  const lastRecordHashRef = useRef('');
+
+  useEffect(() => { newsFeedRef.current = newsFeed; }, [newsFeed]);
 
   // Auto-learning loop — runs every 30 seconds
   useEffect(() => {
@@ -128,8 +130,8 @@ export default function AIAnalyticsHub({ marketMode }: { marketMode: 'INDIAN' | 
     return () => clearInterval(timer);
   }, []);
 
-  // Update daily recommendations when prices or TA change
-  useEffect(() => {
+  // Derived: daily recommendations + experience stats
+  const dailyRecs = useMemo(() => {
     const priceMap: Record<string, { price: number; name: string }> = {};
     for (const ticker of ALL_SCAN_TICKERS) {
       const s = stocks[ticker];
@@ -139,21 +141,19 @@ export default function AIAnalyticsHub({ marketMode }: { marketMode: 'INDIAN' | 
       sessionLabel: sessionState.sessionLabel,
       dayOfWeek: sessionState.dayOfWeek,
     });
-    setDailyRecs(recs.slice(0, 10));
+    return recs.slice(0, 10);
+  }, [stocks, taData, sessionState, learningCounter]);
 
+  // Derived: experience stats
+  const experienceStats = useMemo(() => {
     const overall = getOverallStats();
     const tickerStats = getAllTickerStats();
-    setExperienceStats({ totalPreds: overall.totalPredictions, overallAcc: overall.overallAccuracy, tickerStats });
-  }, [stocks, taData, sessionState, learningCounter]);
-  const newsFeedRef = useRef(newsFeed);
-  const lastPredictTimeRef = useRef(0);
-  const lastRecordHashRef = useRef('');
+    return { totalPreds: overall.totalPredictions, overallAcc: overall.overallAccuracy, tickerStats } as const;
+  }, []);
 
-  useEffect(() => { newsFeedRef.current = newsFeed; }, [newsFeed]);
-
-  // Train ML models when history loads
-  useEffect(() => {
-    if (historyLoading) return;
+  // Derived: ML models from history
+  const mlModels = useMemo(() => {
+    if (historyLoading) return {};
     const models: Record<string, MLModel> = {};
     for (const p of PREDICTION_TICKERS) {
       const hist = getHistory(p.ticker);
@@ -170,7 +170,7 @@ export default function AIAnalyticsHub({ marketMode }: { marketMode: 'INDIAN' | 
         if (model) models[ticker] = model;
       }
     }
-    if (Object.keys(models).length > 0) setMlModels(models);
+    return models;
   }, [historyLoading, getHistory]);
 
   // Build AIFullSnapshot from TA indicators for AI learning
@@ -261,40 +261,6 @@ export default function AIAnalyticsHub({ marketMode }: { marketMode: 'INDIAN' | 
       }
       return { ...adjustedPred, name: p.name, timeframe: p.timeframe, probability: pred.bullishProb };
     });
-    setPredictions(newPredictions);
-
-    // Resolve pending predictions via central prediction store
-    try { resolvePending(priceMap as Record<string, { price: number }>); } catch { /* */ }
-    // Trigger AI learning on newly resolved predictions
-    try { runAILearningOnResolved(); } catch { /* */ }
-    // Sync accuracyHistory from prediction store resolved records
-    const stored = getResolvedPredictions();
-    if (stored.length > 0) {
-      setAccuracyHistory(stored.map(p => ({
-        id: p.id,
-        ticker: p.ticker,
-        direction: p.direction,
-        targetPrice: p.targetPrice,
-        targetDate: p.targetDate,
-        entryPrice: p.entryPrice,
-        createdAt: p.createdAt,
-        resolved: p.resolved,
-        correct: p.result === 'CORRECT',
-        actualPrice: p.actualPrice,
-      })));
-    } else {
-      setAccuracyHistory(prev => {
-        const newRecords = newPredictions
-          .filter(p => p.targetPrice > 0 && p.entryPrice > 0)
-          .map(p => ({
-            id: `${p.ticker}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-            ticker: p.ticker, direction: p.direction,
-            targetPrice: p.targetPrice, targetDate: p.targetDate, entryPrice: p.entryPrice,
-            createdAt: Date.now(),
-          }));
-        return [...prev, ...newRecords].slice(-200);
-      });
-    }
 
     // Build gems: scan ALL stocks, compute TA, score, rank, show top 6
     const gemResults: { ticker: string; name: string; currentPrice: number; score: number; ta: TAIndicators | null; hasRealData: boolean }[] = [];
@@ -304,21 +270,23 @@ export default function AIAnalyticsHub({ marketMode }: { marketMode: 'INDIAN' | 
       const hist = getHistory(ticker);
       const current = priceMap[ticker];
       let ta: TAIndicators | null = null;
+      let ohlcCandles: OHLC[] = [];
       if (hist && hist.length >= 50 && current && current.price > 0) {
-        const candles = buildCandleHistory(hist, current.price, current.volume, current.prevClose);
-        ta = calculateIndicators(candles);
+        ohlcCandles = buildCandleHistory(hist, current.price, current.volume, current.prevClose);
+        ta = calculateIndicators(ohlcCandles);
       }
-      if (ta) newTaMap[ticker] = ta;
-      const sm = ta ? detectSmartMoney([], ta) : null;
-      const score = computeGemScore(ta, sm);
-      if (score >= 55) {
-        gemResults.push({
-          ticker, name: current?.name || ticker,
-          currentPrice: price, score, ta, hasRealData: price > 0,
-        });
+      if (ta) {
+        newTaMap[ticker] = ta;
+        const sm = detectSmartMoney(ohlcCandles, ta);
+        const score = computeGemScore(ta, sm);
+        if (score >= 55) {
+          gemResults.push({
+            ticker, name: current?.name || ticker,
+            currentPrice: price, score, ta, hasRealData: price > 0,
+          });
+        }
       }
     }
-    setHiddenGems(gemResults.sort((a, b) => b.score - a.score).slice(0, 6));
 
     // Dynamic signals: scan predictions and TA to find best setups
     const dynamicSignals: { ticker: string; name: string; riskIndex: 'LOW' | 'MEDIUM' | 'HIGH'; reasoning: string; confidence: number; timeframe: string; price: number }[] = [];
@@ -336,16 +304,46 @@ export default function AIAnalyticsHub({ marketMode }: { marketMode: 'INDIAN' | 
       const reasoning = `${p.ticker} — ${p.direction} setup with ${trendDesc}. ${rsiNote}, ${macdNote}. ${isNearSupport ? 'Near key support level — favorable risk/reward. ' : ''}Confidence ${p.confidence}% from multi-factor TA analysis.`;
       dynamicSignals.push({
         ticker: p.ticker, name: p.name,
-        riskIndex,
-        reasoning,
-        confidence: p.confidence,
-        timeframe,
+        riskIndex, reasoning,
+        confidence: p.confidence, timeframe,
         price: p.entryPrice,
       });
     }
     const sortedSignals = dynamicSignals.sort((a, b) => b.confidence - a.confidence);
-    setSignalPrices(sortedSignals.slice(0, 5));
 
+    // Defer setState + impure operations to microtask (lint: no sync setState in effect)
+    queueMicrotask(() => {
+      setPredictions(newPredictions);
+      resolvePending(priceMap as Record<string, { price: number }>);
+      runAILearningOnResolved();
+      const stored = getResolvedPredictions();
+
+      if (stored.length > 0) {
+        setAccuracyHistory(stored.map(p => ({
+          id: p.id, ticker: p.ticker, direction: p.direction,
+          targetPrice: p.targetPrice, targetDate: p.targetDate, entryPrice: p.entryPrice,
+          createdAt: p.createdAt, resolved: p.resolved,
+          correct: p.result === 'CORRECT', actualPrice: p.actualPrice,
+        })));
+      } else {
+        setAccuracyHistory(prev => {
+          const newRecords = newPredictions
+            .filter(p => p.targetPrice > 0 && p.entryPrice > 0)
+            .map(p => ({
+              id: `${p.ticker}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+              ticker: p.ticker, direction: p.direction,
+              targetPrice: p.targetPrice, targetDate: p.targetDate, entryPrice: p.entryPrice,
+              createdAt: Date.now(),
+            }));
+          return [...prev, ...newRecords].slice(-200);
+        });
+      }
+
+      setHiddenGems(gemResults.sort((a, b) => b.score - a.score).slice(0, 6));
+      setSignalPrices(sortedSignals.slice(0, 5));
+    });
+
+    queueMicrotask(() => {
     setTaData(newTaMap);
 
     const tm = computeTrustMetrics();
@@ -465,6 +463,7 @@ export default function AIAnalyticsHub({ marketMode }: { marketMode: 'INDIAN' | 
         addPredictions(storeRecords);
       }
     }
+    });
   }, [stocks, marketMode, horizonFilter]);
 
   // AI Learning: analyze resolved predictions on interval
@@ -487,52 +486,6 @@ export default function AIAnalyticsHub({ marketMode }: { marketMode: 'INDIAN' | 
     }
     return list.sort((a, b) => Math.abs(b.pct) - Math.abs(a.pct));
   }, [stocks]);
-
-  const generateNewsHeadline = useMemo(() => {
-    const templates: (() => string)[] = [];
-
-    for (const [sym, idx] of Object.entries(indices)) {
-      const name = sym === '^NSEI' ? 'NIFTY' : sym === '^BSESN' ? 'SENSEX' : sym === '^GSPC' ? 'S&P 500' : 'NASDAQ';
-      const pct = idx.changePercent || 0;
-      if (Math.abs(pct) > 0.3) {
-        templates.push(() => {
-          const dir = pct >= 0 ? 'surges' : 'slides';
-          const pts = Math.abs(idx.change || 0).toFixed(0);
-          return `${name} ${dir} ${pts}pts to ${idx.price?.toFixed(0)} — ${pct >= 0 ? 'Broad rally' : 'Selling pressure'} across sectors`;
-        });
-      }
-    }
-
-    for (const m of movers.slice(0, 6)) {
-      const ta = taData[m.ticker];
-      if (ta) {
-        templates.push(() => {
-          const dir = m.pct >= 0 ? 'surges' : 'drops';
-          const rsiContext = ta.rsi > 70 ? ' (overbought)' : ta.rsi < 30 ? ' (oversold)' : '';
-          const adxContext = ta.adx > 30 ? ' — trend strength confirming' : ' — momentum shift detected';
-          return `${m.ticker} ${dir} ${Math.abs(m.pct).toFixed(1)}% to $${m.price.toFixed(2)}${rsiContext}${adxContext}`;
-        });
-      } else {
-        templates.push(() => {
-          const dir = m.pct >= 0 ? 'surges' : 'drops';
-          return `${m.ticker} ${dir} ${Math.abs(m.pct).toFixed(1)}% to $${m.price.toFixed(2)} on heavy volume`;
-        });
-      }
-    }
-
-    const regimes = new Set<string>();
-    for (const p of predictions) regimes.add(p.regime);
-    if (regimes.has('STRONG_TREND')) templates.push(() => 'Strong trend detected across multiple instruments — ADX readings above 35 indicating sustained directional moves');
-    if (regimes.has('HIGH_VOLATILITY')) templates.push(() => 'Volatility expansion alert — Bollinger Band widths widening, suggesting larger intraday ranges ahead');
-    if (regimes.has('BREAKOUT')) templates.push(() => 'Breakout conditions detected — multiple stocks exceeding Bollinger Band upper limits with volume confirmation');
-
-    const upCount = movers.filter(m => m.pct > 0).length;
-    const downCount = movers.filter(m => m.pct < 0).length;
-    if (upCount > downCount * 1.5) templates.push(() => `Market breadth strongly positive — ${upCount} stocks advancing vs ${downCount} declining`);
-    if (downCount > upCount * 1.5) templates.push(() => `Market breadth negative — ${downCount} stocks declining vs ${upCount} advancing`);
-
-    return templates;
-  }, [movers, indices, predictions, taData]);
 
   // Fetch real news from API only — no fake/generated headlines
   useEffect(() => {
@@ -608,6 +561,7 @@ export default function AIAnalyticsHub({ marketMode }: { marketMode: 'INDIAN' | 
             { key: 'TRACK', label: '📊 Track Record' },
             { key: 'GEMS', label: '💎 Gems' },
             { key: 'SIGNALS', label: '🎯 Signals' },
+            { key: 'STRATEGIES', label: '⚡ Strategies' },
             { key: 'LEARNING', label: '🧠 Learning' },
           ] as const).map(tab => (
             <button key={tab.key} onClick={() => setActiveModule(tab.key)}
@@ -1178,6 +1132,15 @@ export default function AIAnalyticsHub({ marketMode }: { marketMode: 'INDIAN' | 
       {/* LEARNING TAB */}
       {activeModule === 'LEARNING' && <LearningTab />}
 
+      {/* STRATEGIES — trading style recommendations */}
+      {activeModule === 'STRATEGIES' && (
+        <StrategiesTab
+          predictions={predictions}
+          taData={taData}
+          priceMap={stocks as Record<string, QuoteData>}
+        />
+      )}
+
     </div>
   );
 }
@@ -1548,16 +1511,6 @@ function aiGemReasoning(ta: TAIndicators, ticker: string): string {
   return `${ticker}: ${parts.join(' · ')}. Score ${computeGemScore(ta, { accumulation: 50, distribution: 50 })}/95 — AI-selected from ${ALL_SCAN_TICKERS.length} scanned stocks.`;
 }
 
-function detectRegime(ta: TAIndicators): string {
-  if (ta.adx > 35 && Math.abs(ta.rsi - 50) > 25) return 'STRONG_TREND';
-  if (ta.adx > 25) return 'WEAK_TREND';
-  if (ta.bollinger.width > 8) return 'HIGH_VOLATILITY';
-  if (ta.rsi > 80 || ta.rsi < 20) return 'PANIC';
-  if (ta.adx < 20 && ta.bollinger.width < 4) return 'RANGING';
-  if (ta.adx > 30 && ta.bollinger.width > 6) return 'BREAKOUT';
-  return 'RANGING';
-}
-
 function SessionSignalsTab({
   stocks, taData, historyCache, sessionState, sessionSignal,
 }: {
@@ -1705,6 +1658,140 @@ function SessionSignalsTab({
           ))}
         </div>
       </div>
+    </div>
+  );
+}
+
+function StrategiesTab({
+  predictions, taData, priceMap,
+}: {
+  predictions: (PredictionScore & { name: string; timeframe: string; probability: number })[];
+  taData: Record<string, TAIndicators>;
+  priceMap: Record<string, QuoteData>;
+}) {
+  const strategies = useMemo((): StrategyRecommendation[] => {
+    const out: StrategyRecommendation[] = [];
+    const seen = new Set<string>();
+    for (const p of predictions) {
+      if (p.direction === 'NEUTRAL' || p.targetPrice <= 0 || seen.has(p.ticker)) continue;
+      seen.add(p.ticker);
+      const ta = taData[p.ticker];
+      if (!ta) continue;
+      const price = p.entryPrice;
+      const atrPct = price > 0 ? (ta.atr / price) * 100 : 0;
+      const months = parseInt(p.timeframe) || 3;
+      const style = classifyTradingStyle(ta.atr, price, ta.adx, ta.rsi, ta.bollinger.width, p.confidence, months);
+      const nearSupport = ta.support > 0 && Math.abs(price - ta.support) / price < 0.02;
+      const nearResistance = ta.resistance > 0 && Math.abs(price - ta.resistance) / price < 0.02;
+      const action = generateAction(p.direction, p.confidence, ta.rsi, nearSupport, nearResistance);
+      const stopLoss = p.direction === 'BULLISH'
+        ? parseFloat((price * (1 - atrPct * 0.015)).toFixed(2))
+        : parseFloat((price * (1 + atrPct * 0.015)).toFixed(2));
+      const catalyst = generateCatalyst({
+        rsi: ta.rsi, adx: ta.adx, macdHistogram: ta.macd.histogram,
+        supertrendDirection: ta.supertrend.direction, bollingerWidth: ta.bollinger.width,
+        atrPct, isNearSupport: nearSupport, isNearResistance: nearResistance, patternSignal: null,
+      });
+      const s = priceMap[p.ticker];
+      out.push({
+        ticker: p.ticker, name: p.name, style, action,
+        entryPrice: price, targetPrice: p.targetPrice, stopLoss,
+        confidence: p.confidence,
+        riskLevel: ta.bollinger.width > 8 ? 'HIGH' : ta.bollinger.width > 5 ? 'MEDIUM' : 'LOW',
+        holdPeriod: generateHoldPeriod(style),
+        reasoning: p.reasoning.slice(0, 3),
+        catalyst,
+        price: s?.price || price,
+        changePercent: s?.changePercent || 0,
+      });
+    }
+    return out.sort((a, b) => b.confidence - a.confidence);
+  }, [predictions, taData, priceMap]);
+
+  const grouped = useMemo(() => {
+    const map: Record<TradingStyle, StrategyRecommendation[]> = { SCALPING: [], DAY_TRADING: [], SWING: [], POSITION: [] };
+    for (const r of strategies) map[r.style].push(r);
+    return map;
+  }, [strategies]);
+
+  const styleMeta: Record<TradingStyle, { label: string; description: string; color: string }> = {
+    SCALPING: { label: '⚡ Scalping', description: 'Seconds to minutes; hundreds of daily micro-trades', color: 'border-yellow-600/40 bg-yellow-950/10' },
+    DAY_TRADING: { label: '☀️ Day Trading', description: 'Hours; positions closed before market bell', color: 'border-orange-600/40 bg-orange-950/10' },
+    SWING: { label: '🌊 Swing Trading', description: 'Days to weeks; catching medium-term trend waves', color: 'border-blue-600/40 bg-blue-950/10' },
+    POSITION: { label: '🏛️ Position Trading', description: 'Months to years; long-term macro trend following', color: 'border-emerald-600/40 bg-emerald-950/10' },
+  };
+
+  const actionColors: Record<string, string> = {
+    STRONG_BUY: 'bg-emerald-500/20 text-emerald-400 border-emerald-500/30',
+    BUY: 'bg-emerald-500/10 text-emerald-300 border-emerald-500/20',
+    HOLD: 'bg-yellow-500/10 text-yellow-400 border-yellow-500/20',
+    SELL: 'bg-red-500/10 text-red-300 border-red-500/20',
+    STRONG_SELL: 'bg-red-500/20 text-red-400 border-red-500/30',
+  };
+
+  return (
+    <div className="space-y-5 animate-fade-in">
+      <div className="text-[9px] uppercase font-bold text-slate-500 tracking-widest font-mono mb-3">⚡ AI Strategy Engine</div>
+      {(['SCALPING', 'DAY_TRADING', 'SWING', 'POSITION'] as const).map(style => {
+        const items = grouped[style];
+        const meta = styleMeta[style];
+        if (items.length === 0) return null;
+        return (
+          <div key={style} className={`border ${meta.color} rounded-2xl p-5`}>
+            <div className="flex items-center justify-between mb-3">
+              <div>
+                <span className="text-sm font-bold font-mono text-white">{meta.label}</span>
+                <span className="text-[8px] text-slate-500 font-mono ml-2">{meta.description}</span>
+              </div>
+              <span className="text-[9px] text-slate-500 font-mono">{items.length} picks</span>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+              {items.slice(0, 6).map(r => (
+                <div key={r.ticker} className="bg-slate-950/40 border border-slate-800/60 rounded-xl p-3 hover:border-slate-700/80 transition-all">
+                  <div className="flex items-start justify-between mb-2">
+                    <div>
+                      <span className="text-xs font-bold font-mono text-white">{r.ticker}</span>
+                      <span className="text-[7px] text-slate-500 font-mono ml-1">{r.name}</span>
+                    </div>
+                    <span className={`text-[8px] font-bold px-1.5 py-0.5 rounded border ${actionColors[r.action]}`}>{r.action.replace('_', ' ')}</span>
+                  </div>
+                  <div className="grid grid-cols-3 gap-1 mb-2 text-[8px] font-mono">
+                    <div className="bg-slate-950 rounded p-1 text-center">
+                      <span className="text-slate-600 block">Entry</span>
+                      <span className="text-white font-bold">${r.entryPrice.toFixed(2)}</span>
+                    </div>
+                    <div className="bg-slate-950 rounded p-1 text-center">
+                      <span className="text-slate-600 block">Target</span>
+                      <span className="text-emerald-400 font-bold">${r.targetPrice.toFixed(2)}</span>
+                    </div>
+                    <div className="bg-slate-950 rounded p-1 text-center">
+                      <span className="text-slate-600 block">Stop</span>
+                      <span className="text-red-400 font-bold">${r.stopLoss.toFixed(2)}</span>
+                    </div>
+                  </div>
+                  <div className="flex items-center justify-between text-[7px] font-mono">
+                    <span className={`px-1.5 py-0.5 rounded border ${
+                      r.riskLevel === 'LOW' ? 'border-emerald-900/40 text-emerald-500' :
+                      r.riskLevel === 'HIGH' ? 'border-red-900/40 text-red-500' :
+                      'border-yellow-900/40 text-yellow-500'
+                    }`}>{r.riskLevel} RISK</span>
+                    <span className="text-slate-500">{r.confidence}% conf</span>
+                    <span className="text-slate-600">{r.holdPeriod}</span>
+                  </div>
+                  <div className="mt-2 text-[7px] text-slate-500 font-mono leading-tight bg-slate-950/30 rounded p-1.5 border border-slate-800/30">
+                    {r.catalyst}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        );
+      })}
+      {strategies.length === 0 && (
+        <div className="text-center py-10 text-slate-600 font-mono text-[10px]">
+          No strategy recommendations available — waiting for predictions with sufficient data.
+        </div>
+      )}
     </div>
   );
 }

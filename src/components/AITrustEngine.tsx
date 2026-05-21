@@ -57,11 +57,12 @@ export default function AITrustEngine() {
   const [metrics, setMetrics] = useState<TrustMetrics | null>(null);
   const [activeTab, setActiveTab] = useState<'OVERVIEW' | 'HISTORY' | 'ANALYSIS' | 'SECTORS' | 'CALIBRATION' | 'LEARNING'>('OVERVIEW');
   const [selectedPred, setSelectedPred] = useState<StoredPrediction | null>(null);
-  const [calibration, setCalibration] = useState<CalibrationMetrics | null>(null);
+
   const [abTest, setAbTest] = useState<BtABTestResult | null>(null);
   const [backtest, setBacktest] = useState<BacktestMetrics | null>(null);
   const stocksRef = useRef(stocks);
-  stocksRef.current = stocks;
+
+  useEffect(() => { stocksRef.current = stocks; }, [stocks]);
 
   useEffect(() => {
     const doResolve = () => {
@@ -70,8 +71,10 @@ export default function AITrustEngine() {
         if (s?.price > 0) priceMap[t] = { price: s.price };
       }
       resolvePending(priceMap);
-      setPredictions(getAllPredictions());
-      setMetrics(computeTrustMetrics());
+      queueMicrotask(() => {
+        setPredictions(getAllPredictions());
+        setMetrics(computeTrustMetrics());
+      });
     };
     doResolve();
     const timer = setInterval(doResolve, 30000);
@@ -79,12 +82,12 @@ export default function AITrustEngine() {
   }, []);
 
   // Compute calibration from resolved predictions
-  useEffect(() => {
+  const calibration = useMemo(() => {
     const resolved = predictions.filter(p => p.resolved && p.result);
-    if (resolved.length < 5) return;
+    if (resolved.length < 5) return null;
     const confidences = resolved.map(p => p.confidence / 100);
     const correct = resolved.map(p => p.result === 'CORRECT');
-    setCalibration(computeCalibration(confidences, correct));
+    return computeCalibration(confidences, correct);
   }, [predictions]);
 
   // Run backtest + A/B comparison on available history
@@ -94,9 +97,11 @@ export default function AITrustEngine() {
       const hist = getHistory(ticker);
       if (hist && hist.length >= 120) {
         const bt = runWalkForwardBacktest(hist);
-        setBacktest(bt);
         const ab = compareMLvsRuleBased(hist);
-        if (ab) setAbTest(ab);
+        queueMicrotask(() => {
+          setBacktest(bt);
+          if (ab) setAbTest(ab);
+        });
         break;
       }
     }

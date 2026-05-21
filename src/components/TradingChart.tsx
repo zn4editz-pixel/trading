@@ -46,43 +46,16 @@ export default function TradingChart() {
   const [selectedTicker, setSelectedTicker] = useState('^NSEI');
   const [searchQuery, setSearchQuery] = useState('');
   const [showSearch, setShowSearch] = useState(false);
-  const [ohlc, setOhlc] = useState({ open: 0, high: 0, low: 0, close: 0, volume: 0, change: 0, changePercent: 0 });
-  const [candles, setCandles] = useState<ChartCandle[]>([]);
-  const [ta, setTa] = useState<TAIndicators | null>(null);
-  const [patterns, setPatterns] = useState<CandlePattern[]>([]);
+
   const searchRef = useRef<HTMLDivElement>(null);
+  const [candles, setCandles] = useState<ChartCandle[]>([]);
   const [historyLoading, setHistoryLoading] = useState(false);
   const [timeframe, setTimeframe] = useState<Timeframe>('1d');
   const [watchlist, setWatchlist] = useState<string[]>(getWatchlist);
   const [showWatchlist, setShowWatchlist] = useState(false);
   const [showAIPanel, setShowAIPanel] = useState(true);
 
-  useEffect(() => { setSelectedTicker('^NSEI'); }, []);
-
   const quoteData: QuoteData | undefined = selectedTicker.startsWith('^') ? indices[selectedTicker] : stocks[selectedTicker];
-
-  // Fetch history with timeframe
-  useEffect(() => {
-    setCandles([]);
-    setTa(null);
-    setPatterns([]);
-    const hist = getHistory(selectedTicker);
-    if (hist && hist.length >= 5 && timeframe === '1d') {
-      setCandles(toChartCandles(hist));
-      return;
-    }
-    setHistoryLoading(true);
-    const yahooSym = selectedTicker.startsWith('^') ? selectedTicker : `${selectedTicker}.NS`;
-    fetch(`/api/history?symbol=${encodeURIComponent(yahooSym)}&interval=${timeframe}`)
-      .then(r => r.json())
-      .then(data => {
-        if (data.candles && data.candles.length >= 5) {
-          setCandles(toChartCandles(data.candles));
-        }
-      })
-      .catch(() => {})
-      .finally(() => setHistoryLoading(false));
-  }, [getHistory, selectedTicker, timeframe]);
 
   function toChartCandles(hist: OHLC[]): ChartCandle[] {
     const seen = new Set<number>();
@@ -96,26 +69,55 @@ export default function TradingChart() {
     return out;
   }
 
+  // Derived: ohlc from quote data or candles
+  const ohlc = useMemo(() => {
+    if (quoteData?.price) {
+      return { open: quoteData.open || 0, high: quoteData.high || 0, low: quoteData.low || 0, close: quoteData.price, volume: quoteData.volume || 0, change: quoteData.change || 0, changePercent: quoteData.changePercent || 0 };
+    }
+    if (candles.length > 0) {
+      const last = candles[candles.length - 1];
+      return { open: last.open, high: last.high, low: last.low, close: last.close, volume: last.volume, change: 0, changePercent: 0 };
+    }
+    return { open: 0, high: 0, low: 0, close: 0, volume: 0, change: 0, changePercent: 0 };
+  }, [quoteData, candles]);
+
+  // Derived: TA and patterns from candles
+  const ta = useMemo(() => {
+    if (candles.length < 50) return null;
+    return calculateIndicators(candles.map(c => ({ open: c.open, high: c.high, low: c.low, close: c.close, volume: c.volume })));
+  }, [candles]);
+
+  const patterns = useMemo(() => {
+    if (candles.length < 50) return [];
+    return detectPatterns(candles.map(c => ({ open: c.open, high: c.high, low: c.low, close: c.close, volume: c.volume })));
+  }, [candles]);
+
   const latestCandle = useMemo(() => {
     if (candles.length === 0 || !quoteData?.price) return null;
     const last = candles[candles.length - 1];
     return { time: last.time, open: quoteData.open || last.close, high: Math.max(quoteData.high || last.high, quoteData.price), low: Math.min(quoteData.low || last.low, quoteData.price), close: quoteData.price, volume: quoteData.volume || last.volume };
   }, [candles, quoteData]);
 
+  // Fetch history with timeframe — side effect only
   useEffect(() => {
-    if (quoteData?.price) {
-      setOhlc({ open: quoteData.open || 0, high: quoteData.high || 0, low: quoteData.low || 0, close: quoteData.price, volume: quoteData.volume || 0, change: quoteData.change || 0, changePercent: quoteData.changePercent || 0 });
-    } else if (candles.length > 0) {
-      const last = candles[candles.length - 1];
-      setOhlc(prev => ({ ...prev, open: last.open, high: last.high, low: last.low, close: last.close, volume: last.volume }));
+    queueMicrotask(() => { setCandles([]); });
+    const hist = getHistory(selectedTicker);
+    if (hist && hist.length >= 5 && timeframe === '1d') {
+      queueMicrotask(() => { setCandles(toChartCandles(hist)); });
+      return;
     }
-  }, [quoteData, candles]);
-
-  useEffect(() => {
-    if (candles.length < 50) return;
-    setTa(calculateIndicators(candles.map(c => ({ open: c.open, high: c.high, low: c.low, close: c.close, volume: c.volume }))));
-    setPatterns(detectPatterns(candles.map(c => ({ open: c.open, high: c.high, low: c.low, close: c.close, volume: c.volume }))));
-  }, [candles]);
+    queueMicrotask(() => { setHistoryLoading(true); });
+    const yahooSym = selectedTicker.startsWith('^') ? selectedTicker : `${selectedTicker}.NS`;
+    fetch(`/api/history?symbol=${encodeURIComponent(yahooSym)}&interval=${timeframe}`)
+      .then(r => r.json())
+      .then(data => {
+        if (data.candles && data.candles.length >= 5) {
+          setCandles(toChartCandles(data.candles));
+        }
+      })
+      .catch(() => {})
+      .finally(() => setHistoryLoading(false));
+  }, [getHistory, selectedTicker, timeframe]);
 
   useEffect(() => {
     if (!chartContainerRef.current) return;

@@ -226,8 +226,8 @@ export function generateFailureAnalysis(
   const reasons: string[] = [];
   let primaryReason = 'Unexpected market movement';
   let volatilitySpike = false, newsEvent = false, regimeChange = false;
-  let momentumFailure = false, resistanceRejection = false;
-  let earningsImpact = false, institutionalSelling = false, lowLiquidity = false;
+  let momentumFailure = false; const resistanceRejection = false;
+  const earningsImpact = false; let institutionalSelling = false; const lowLiquidity = false;
 
   const absMove = Math.abs(pctChange);
   const expectedMove = pred.targetPrice > 0 ? Math.abs((pred.targetPrice - pred.entryPrice) / pred.entryPrice) * 100 : 2;

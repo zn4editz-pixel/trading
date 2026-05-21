@@ -273,7 +273,7 @@ export function fitLogisticRegression(
   const { learningRate = 0.01, epochs = 500, l2 = 0.01, batchSize = 32 } = config;
   const n = features.length;
   const dim = features[0].length;
-  let weights = new Array(dim).fill(0);
+  const weights = new Array(dim).fill(0);
 
   for (let epoch = 0; epoch < epochs; epoch++) {
     // Mini-batch
