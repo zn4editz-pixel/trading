@@ -1696,7 +1696,7 @@ function StrategiesTab({
       const style = classifyTradingStyle(ta.atr, price, ta.adx, ta.rsi, ta.bollinger.width, p.confidence, months);
       const nearSupport = ta.support > 0 && Math.abs(price - ta.support) / price < 0.02;
       const nearResistance = ta.resistance > 0 && Math.abs(price - ta.resistance) / price < 0.02;
-      const { action, vetoed } = generateAction(p.direction, p.confidence, ta.rsi, nearSupport, nearResistance, newsSentiment);
+      const { action, vetoed, vetoReason } = generateAction(p.direction, p.confidence, ta.rsi, nearSupport, nearResistance, newsSentiment);
       const stopLoss = p.direction === 'BULLISH'
         ? parseFloat((price * (1 - atrPct * 0.015)).toFixed(2))
         : parseFloat((price * (1 + atrPct * 0.015)).toFixed(2));
@@ -1706,7 +1706,7 @@ function StrategiesTab({
         atrPct, isNearSupport: nearSupport, isNearResistance: nearResistance, patternSignal: null,
       });
       const finalCatalyst = vetoed
-        ? `${catalyst} · Signal suppressed due to high negative news sentiment (${(newsSentiment * 100).toFixed(0)}%)`
+        ? `${catalyst} · ${vetoReason}`
         : catalyst;
       const s = priceMap[p.ticker];
       out.push({
@@ -1720,6 +1720,7 @@ function StrategiesTab({
         price: s?.price || price,
         changePercent: s?.changePercent || 0,
         vetoed,
+        vetoReason,
         newsSentiment,
       });
     }

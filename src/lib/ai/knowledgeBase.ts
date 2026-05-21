@@ -230,6 +230,105 @@ export function updateIndicatorWeight(
   saveWeights(ws);
 }
 
+// === Task 1: Adaptive Learning — learn from past outcomes and adjust weights ±5% ===
+interface ExperienceSummary {
+  indicatorName: string;
+  total: number;
+  correct: number;
+}
+
+export async function runAdaptiveLearning(): Promise<{ adjusted: number; newWeights: IndicatorWeightSet }> {
+  const ws = getCurrentWeights();
+  let adjusted = 0;
+
+  // Load resolved predictions from Supabase experience logs
+  if (isSupabaseActive()) {
+    try {
+      const supabase = getSupabase();
+      const { data } = await supabase
+        .from('resolved_predictions_archive')
+        .select('ticker, direction, result, rsi, adx, confidence')
+        .limit(500);
+
+      if (data && data.length >= 5) {
+        // Map indicator contributions based on TA ranges for each resolved prediction
+        const indicatorHits: Record<string, { correct: number; wrong: number }> = {};
+        const indicators = ['rsi', 'macd', 'adx', 'bollinger', 'atr', 'supertrend', 'stochRsi', 'ema', 'volume', 'vwap', 'support', 'resistance'];
+
+        for (const r of data) {
+          const row = r as unknown as { ticker: string; direction: string; result: string; rsi: number; adx: number; confidence: number };
+          const wasCorrect = row.result === 'CORRECT' || row.result === 'PARTIAL';
+
+          // RSI contributed if extreme (overbought/oversold) and direction matched
+          if (row.rsi > 70 || row.rsi < 30) {
+            if (!indicatorHits.rsi) indicatorHits.rsi = { correct: 0, wrong: 0 };
+            if (wasCorrect) indicatorHits.rsi.correct++;
+            else indicatorHits.rsi.wrong++;
+          }
+
+          // ADX contributed if showing strong trend
+          if (row.adx > 25) {
+            if (!indicatorHits.adx) indicatorHits.adx = { correct: 0, wrong: 0 };
+            if (wasCorrect) indicatorHits.adx.correct++;
+            else indicatorHits.adx.wrong++;
+          }
+
+          // Confidence-based contribution: high confidence by multiple indicators
+          if (row.confidence >= 70) {
+            for (const ind of ['macd', 'bollinger', 'supertrend', 'stochRsi', 'ema', 'volume', 'vwap', 'support', 'resistance']) {
+              if (!indicatorHits[ind]) indicatorHits[ind] = { correct: 0, wrong: 0 };
+              if (wasCorrect) indicatorHits[ind].correct++;
+              else indicatorHits[ind].wrong++;
+            }
+          }
+        }
+
+        // Adjust weights: +5% for indicators that helped, -5% for those that misled
+        for (const indicator of indicators) {
+          const hits = indicatorHits[indicator];
+          if (!hits || (hits.correct + hits.wrong) < 3) continue;
+
+          const accuracy = (hits.correct / (hits.correct + hits.wrong)) * 100;
+          const delta = accuracy >= 60 ? 1 : accuracy <= 40 ? -1 : 0;
+
+          if (delta !== 0) {
+            const current = ws.weights[indicator] || ws.defaultWeight;
+            ws.weights[indicator] = Math.max(0.1, Math.min(3, current + delta * 0.05));
+            ws.totalSamples++;
+            adjusted++;
+          }
+        }
+
+        ws.lastUpdated = Date.now();
+        // Save to ai_knowledge (local + Supabase)
+        saveWeights(ws);
+      }
+    } catch { /* fall through to local-only */ }
+  }
+
+  // Local-only fallback: adjust based on indicator_performance records
+  if (adjusted === 0) {
+    const perf = getAllIndicatorPerformance();
+    for (const [name, record] of Object.entries(perf)) {
+      if (record.totalOccurrences < 3) continue;
+      const key = name.toLowerCase();
+      if (ws.weights[key] === undefined) continue;
+      const delta = record.accuracy >= 60 ? 1 : record.accuracy <= 40 ? -1 : 0;
+      if (delta !== 0) {
+        ws.weights[key] = Math.max(0.1, Math.min(3, (ws.weights[key] || ws.defaultWeight) + delta * 0.05));
+        ws.totalSamples++;
+        adjusted++;
+      }
+    }
+    if (adjusted > 0) {
+      ws.lastUpdated = Date.now();
+      saveWeights(ws);
+    }
+  }
+
+  return { adjusted, newWeights: ws };
+}
+
 export function getKnowledgeSnapshot(): AIKnowledgeSnapshot {
   return load<AIKnowledgeSnapshot>('knowledge_snapshot') || {
     totalPredictionsAnalyzed: 0, totalResolvedPredictions: 0, overallAccuracy: 0,

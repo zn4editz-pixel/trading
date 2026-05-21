@@ -9,10 +9,12 @@ import { computeCalibration, type CalibrationMetrics } from '@/lib/calibrationEn
 import { runWalkForwardBacktest, compareMLvsRuleBased, type BacktestMetrics, type ABTestResult as BtABTestResult } from '@/lib/backtestEngine';
 import { getAILearningReport, getAILearningSnapshot, getAIIndicatorWeights, getAIIndicatorPerformance, getAIFailurePatterns } from '@/lib/aiLearningIntegration';
 
-function TrustGauge({ score, resolvedCount }: { score: number; resolvedCount?: number }) {
-  const isCalibrating = resolvedCount !== undefined && resolvedCount < 10;
-  const color = isCalibrating ? '#6b7280' : score >= 80 ? '#22c55e' : score >= 60 ? '#eab308' : score >= 40 ? '#f97316' : '#ef4444';
-  const label = isCalibrating ? 'CALIBRATING…' : score >= 80 ? 'HIGH TRUST' : score >= 60 ? 'MODERATE TRUST' : score >= 40 ? 'LOW TRUST' : 'CRITICAL';
+function TrustGauge({ score, resolvedCount, trueTrustScore }: { score: number; resolvedCount?: number; trueTrustScore?: number }) {
+  const isCalibrating = resolvedCount !== undefined && resolvedCount < 20;
+  const calibratingLabel = `Calibrating Brain... (${resolvedCount || 0}/20 resolved)`;
+  const displayScore = !isCalibrating && trueTrustScore !== undefined ? trueTrustScore : score;
+  const color = isCalibrating ? '#6b7280' : displayScore >= 80 ? '#22c55e' : displayScore >= 60 ? '#eab308' : displayScore >= 40 ? '#f97316' : '#ef4444';
+  const label = isCalibrating ? calibratingLabel : displayScore >= 80 ? 'HIGH TRUST' : displayScore >= 60 ? 'MODERATE TRUST' : displayScore >= 40 ? 'LOW TRUST' : 'CRITICAL';
   return (
     <div className="flex items-center gap-4">
       <div className="relative w-24 h-24 shrink-0">
@@ -111,6 +113,13 @@ export default function AITrustEngine() {
   const resolvedPreds = useMemo(() => predictions.filter(p => p.resolved), [predictions]);
   const pendingPreds = useMemo(() => predictions.filter(p => !p.resolved), [predictions]);
 
+  // True trust score = (Correct Trades / Total Trades) * 100, only effective after 20 resolved
+  const trueTrustScore = useMemo(() => {
+    if (resolvedPreds.length < 20) return undefined;
+    const correct = resolvedPreds.filter(p => p.result === 'CORRECT').length;
+    return (correct / resolvedPreds.length) * 100;
+  }, [resolvedPreds]);
+
   const allPending = useMemo(() => predictions.length > 0 && resolvedPreds.length === 0, [predictions.length, resolvedPreds.length]);
   const recentResolved = useMemo(() => [...resolvedPreds].sort((a, b) => (b.resolvedAt || 0) - (a.resolvedAt || 0)), [resolvedPreds]);
 
@@ -189,7 +198,7 @@ export default function AITrustEngine() {
             <>
           <div className="grid grid-cols-1 lg:grid-cols-4 gap-6">
             <div className="lg:col-span-1">
-              <TrustGauge score={metrics.trustScore} resolvedCount={resolvedPreds.length} />
+              <TrustGauge score={metrics.trustScore} resolvedCount={resolvedPreds.length} trueTrustScore={trueTrustScore} />
             </div>
             <div className="lg:col-span-3 grid grid-cols-2 md:grid-cols-4 gap-3">
               <div className="bg-slate-950/50 rounded-xl p-3 border border-slate-800/50 text-center">

@@ -18,6 +18,7 @@ export interface StrategyRecommendation {
   price: number;
   changePercent: number;
   vetoed?: boolean;
+  vetoReason?: string;
   newsSentiment?: number;
 }
 
@@ -52,7 +53,7 @@ export function generateAction(
   isNearSupport: boolean,
   isNearResistance: boolean,
   newsSentiment?: number,
-): { action: RecommendationAction; vetoed: boolean } {
+): { action: RecommendationAction; vetoed: boolean; vetoReason: string } {
   let action: RecommendationAction = 'HOLD';
 
   if (direction === 'BULLISH') {
@@ -69,14 +70,16 @@ export function generateAction(
 
   // News Veto: suppress BUY signals when news sentiment is very negative
   let vetoed = false;
+  let vetoReason = '';
   if (newsSentiment !== undefined && newsSentiment < -0.5) {
     if (action === 'STRONG_BUY' || action === 'BUY') {
       action = 'HOLD';
       vetoed = true;
+      vetoReason = 'Technical indicators are bullish, but negative news sentiment has triggered a safety veto.';
     }
   }
 
-  return { action, vetoed };
+  return { action, vetoed, vetoReason };
 }
 
 export function generateHoldPeriod(style: TradingStyle): string {
