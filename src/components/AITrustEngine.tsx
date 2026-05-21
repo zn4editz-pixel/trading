@@ -105,6 +105,7 @@ export default function AITrustEngine() {
   const resolvedPreds = useMemo(() => predictions.filter(p => p.resolved), [predictions]);
   const pendingPreds = useMemo(() => predictions.filter(p => !p.resolved), [predictions]);
 
+  const allPending = useMemo(() => predictions.length > 0 && resolvedPreds.length === 0, [predictions.length, resolvedPreds.length]);
   const recentResolved = useMemo(() => [...resolvedPreds].sort((a, b) => (b.resolvedAt || 0) - (a.resolvedAt || 0)), [resolvedPreds]);
 
   const confidenceChart = useMemo(() => {
@@ -161,6 +162,25 @@ export default function AITrustEngine() {
       {/* Trust Score Header */}
       {metrics && (
         <div className="border border-slate-800 bg-slate-900/20 rounded-2xl p-5 backdrop-blur-sm">
+          {allPending ? (
+            <div className="text-center py-6 space-y-3">
+              <div className="text-3xl">⏳</div>
+              <div className="text-[10px] font-bold font-mono text-yellow-400">AI Trust Engine is Warming Up</div>
+              <div className="text-[8px] font-mono text-slate-500 max-w-sm mx-auto leading-relaxed">
+                {metrics.totalPredictions} predictions generated. First batch resolves in ~15 minutes (HOURLY expiry).
+                Live market data is streaming — metrics will populate automatically as predictions expire.
+              </div>
+              <div className="flex items-center justify-center gap-2 text-[7px] font-mono text-slate-600">
+                <div className="flex -space-x-1">
+                  {[0,1,2,3,4].map(i => (
+                    <div key={i} className="h-2 w-2 rounded-full bg-emerald-500/60 animate-pulse" style={{ animationDelay: `${i * 0.3}s` }} />
+                  ))}
+                </div>
+                <span>{metrics.pendingResolutions} predictions pending · Resolving against live prices</span>
+              </div>
+            </div>
+          ) : (
+            <>
           <div className="grid grid-cols-1 lg:grid-cols-4 gap-6">
             <div className="lg:col-span-1">
               <TrustGauge score={metrics.trustScore} />
@@ -234,6 +254,8 @@ export default function AITrustEngine() {
               </div>
             );
           })()}
+          </>
+          )}
         </div>
       )}
 
