@@ -115,6 +115,7 @@ const supabaseAdapter: StorageAdapter = {
           strongest_indicators: (row.strongestIndicators as string[]) || [],
           conflicting_indicators: (row.conflictingIndicators as string[]) || [],
         }));
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
         (async () => { try { await supabase.from('predictions').upsert(toInsert as any); } catch {} })();
       }
     } catch { /* async fire-and-forget */ }

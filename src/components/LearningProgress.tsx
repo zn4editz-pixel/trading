@@ -1,6 +1,6 @@
 'use client';
-import React, { useMemo, useState } from 'react';
-import { getResolvedPredictions, type StoredPrediction } from '@/lib/predictionStore';
+import React, { useMemo, useState, useEffect } from 'react';
+import { getResolvedPredictions, getAllPredictions, type StoredPrediction } from '@/lib/predictionStore';
 
 function groupByPeriod(predictions: StoredPrediction[], period: 'month' | 'year') {
   const groups: Record<string, { correct: number; wrong: number; partial: number; total: number; pct: number }> = {};
@@ -67,10 +67,25 @@ function computeLearningCurve(predictions: StoredPrediction[]) {
 
 export default function LearningProgress() {
   const [expanded, setExpanded] = useState(false);
+  const [totalPreds, setTotalPreds] = useState(0);
+  const [pendingPreds, setPendingPreds] = useState(0);
+
+  useEffect(() => {
+    const check = () => {
+      try {
+        const all = getAllPredictions();
+        setTotalPreds(all.length);
+        setPendingPreds(all.filter(p => !p.resolved).length);
+      } catch {}
+    };
+    check();
+    const t = setInterval(check, 10000);
+    return () => clearInterval(t);
+  }, []);
 
   const resolved = useMemo(() => {
     try { return getResolvedPredictions(); } catch { return []; }
-  }, [expanded]);
+  }, [expanded, totalPreds]);
 
   const monthly = useMemo(() => groupByPeriod(resolved, 'month'), [resolved]);
   const yearly = useMemo(() => groupByPeriod(resolved, 'year'), [resolved]);
@@ -92,7 +107,7 @@ export default function LearningProgress() {
   const lastCurveAcc = curve.length > 0 ? curve[curve.length - 1].accuracy : 0;
   const learningImprovement = firstCurveAcc > 0 ? lastCurveAcc - firstCurveAcc : 0;
 
-  if (resolved.length === 0) return null;
+  const isAccumulating = totalPreds === 0;
 
   return (
     <div className="border border-slate-800 bg-slate-900/30 rounded-xl backdrop-blur-sm overflow-hidden">
@@ -101,7 +116,9 @@ export default function LearningProgress() {
         <div className="flex items-center gap-2">
           <span className="text-[10px]">📈</span>
           <span className="text-[9px] font-bold font-mono text-white uppercase tracking-wider">AI Learning Progress</span>
-          {learningImprovement !== 0 && (
+          {isAccumulating && <span className="text-[7px] font-mono text-yellow-400 animate-pulse">⏳ Initializing...</span>}
+          {!isAccumulating && pendingPreds > 0 && <span className="text-[7px] font-mono text-slate-500">{pendingPreds} pending</span>}
+          {!isAccumulating && learningImprovement !== 0 && (
             <span className={`text-[8px] font-mono px-1.5 py-0.5 rounded-full border ${learningImprovement >= 0 ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/30' : 'bg-red-500/10 text-red-400 border-red-500/30'}`}>
               {learningImprovement >= 0 ? '+' : ''}{learningImprovement}%
             </span>
@@ -112,6 +129,28 @@ export default function LearningProgress() {
 
       {expanded && (
         <div className="px-4 pb-4 space-y-4">
+          {isAccumulating ? (
+            <div className="text-center py-6 space-y-2">
+              <div className="text-[20px]">📊</div>
+              <div className="text-[9px] font-mono text-yellow-400 font-bold">Accumulating Prediction Data</div>
+              <div className="text-[7px] font-mono text-slate-500 max-w-[200px] mx-auto leading-relaxed">
+                AI is analyzing real-time market data. Predictions will be generated within 60 seconds and resolve after 15 minutes for hourly forecasts. Learning metrics will appear automatically.
+              </div>
+              <div className="flex items-center justify-center gap-1.5 text-[7px] font-mono text-slate-600">
+                <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                Real data streaming · Waiting for predictions...
+              </div>
+            </div>
+          ) : resolved.length === 0 ? (
+            <div className="text-center py-4 space-y-2">
+              <div className="text-[9px] font-mono text-slate-400">{totalPreds} predictions generated</div>
+              <div className="text-[7px] font-mono text-slate-500">First batch resolving within ~15 min</div>
+              <div className="w-full bg-slate-800 rounded-full h-1.5 mt-2">
+                <div className="h-1.5 rounded-full bg-emerald-500/50 animate-pulse" style={{ width: '30%' }} />
+              </div>
+            </div>
+          ) : (
+            <>
           {/* Current snapshot cards */}
           <div className="grid grid-cols-3 gap-2">
             <div className="bg-slate-950/50 rounded-lg p-2 text-center">
@@ -262,6 +301,8 @@ export default function LearningProgress() {
                 </div>
               </div>
             </div>
+          )}
+            </>
           )}
         </div>
       )}

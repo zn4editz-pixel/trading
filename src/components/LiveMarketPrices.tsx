@@ -52,8 +52,7 @@ export default function LiveMarketPrices() {
               </button>
             ))}
           </div>
-          {/* eslint-disable-next-line @typescript-eslint/no-explicit-any */}
-          <select value={sortBy} onChange={e => setSortBy(e.target.value as any)}
+          <select value={sortBy} onChange={e => setSortBy(e.target.value as 'changePercent' | 'volume' | 'price')}
             className="bg-slate-950 border border-slate-800 rounded-lg px-2 py-1 text-[9px] font-mono text-slate-400 outline-none focus:border-emerald-500/50">
             <option value="changePercent">Sort: Movement</option>
             <option value="volume">Sort: Volume</option>

@@ -78,8 +78,7 @@ export default function StockMarketList() {
           <input type="text" placeholder="Search ticker..." value={search}
             onChange={e => setSearch(e.target.value)}
             className="bg-slate-950 border border-slate-800 rounded-lg px-2 sm:px-3 py-1 sm:py-1.5 text-[8px] sm:text-[10px] font-mono text-white placeholder-slate-600 w-28 sm:w-48 outline-none focus:border-emerald-500/50 transition-colors" />
-          {/* eslint-disable-next-line @typescript-eslint/no-explicit-any */}
-          <select value={sortBy} onChange={e => setSortBy(e.target.value as any)}
+          <select value={sortBy} onChange={e => setSortBy(e.target.value as 'ticker' | 'changePercent' | 'price')}
             className="bg-slate-950 border border-slate-800 rounded-lg px-1.5 sm:px-2 py-1 sm:py-1.5 text-[8px] sm:text-[9px] font-mono text-slate-400 outline-none focus:border-emerald-500/50">
             <option value="changePercent">Sort: Move</option>
             <option value="ticker">Sort: Ticker</option>

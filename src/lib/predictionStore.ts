@@ -126,7 +126,7 @@ export function getDateKey(offsetDays: number): string {
 
 export function getExpiryDate(type: 'HOURLY' | 'DAILY' | 'WEEKLY' | 'MONTHLY'): string {
   const d = new Date();
-  if (type === 'HOURLY') d.setHours(d.getHours() + 1);
+  if (type === 'HOURLY') d.setMinutes(d.getMinutes() + 15);
   else if (type === 'DAILY') d.setDate(d.getDate() + 1);
   else if (type === 'WEEKLY') d.setDate(d.getDate() + 7);
   else d.setMonth(d.getMonth() + 1);

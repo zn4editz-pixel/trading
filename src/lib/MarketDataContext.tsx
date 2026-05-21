@@ -9,6 +9,12 @@ export interface QuoteData {
   name: string; timestamp: number;
 }
 
+interface QuoteResponse {
+  price: number; change?: number; changePercent?: number; high?: number; low?: number;
+  open?: number; prevClose?: number; volume?: number; bid?: number; ask?: number;
+  marketCap?: number; pe?: number; dividendYield?: number; name?: string;
+}
+
 import { NIFTY_TICKERS, INTERNATIONAL_TICKERS, yahooToTicker, INDEX_NAMES } from '@/lib/marketConfig';
 
 const YAHOO_TO_TICKER: Record<string, string> = {};
@@ -84,12 +90,11 @@ export function MarketDataProvider({ children }: { children: React.ReactNode }) 
     }
   }, []);
 
-  /* eslint-disable @typescript-eslint/no-explicit-any */
   const fetchQuotes = useCallback(async () => {
     try {
       const res = await fetch('/api/quotes');
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const data = await res.json();
+      const data: { stocks?: Record<string, QuoteResponse>; indices?: Record<string, QuoteResponse>; error?: string } = await res.json();
       if (data.error) throw new Error(data.error);
 
       const now = Date.now();
@@ -98,32 +103,30 @@ export function MarketDataProvider({ children }: { children: React.ReactNode }) 
 
       for (const [yahooSym, info] of Object.entries(data.stocks || {})) {
         const ticker = YAHOO_TO_TICKER[yahooSym] || yahooSym.replace('.NS', '');
-        const q = info as any;
-        if (q && typeof q.price === 'number') {
+        if (info && typeof info.price === 'number') {
           const entry: QuoteData = {
-            price: q.price, change: q.change || 0, changePercent: q.changePercent || 0,
-            high: q.high || q.price, low: q.low || q.price,
-            open: q.open || q.price, prevClose: q.prevClose || q.price,
-            volume: q.volume || 0, bid: q.bid || q.price, ask: q.ask || q.price,
-            marketCap: q.marketCap, pe: q.pe, dividendYield: q.dividendYield,
-            name: q.name || ticker, timestamp: now,
+            price: info.price, change: info.change || 0, changePercent: info.changePercent || 0,
+            high: info.high || info.price, low: info.low || info.price,
+            open: info.open || info.price, prevClose: info.prevClose || info.price,
+            volume: info.volume || 0, bid: info.bid || info.price, ask: info.ask || info.price,
+            marketCap: info.marketCap, pe: info.pe, dividendYield: info.dividendYield,
+            name: info.name || ticker, timestamp: now,
           };
           newStocks[ticker] = entry;
-          lastReal.current[ticker] = { price: q.price, prevClose: q.prevClose || q.price, volume: q.volume || 0, time: now };
+          lastReal.current[ticker] = { price: info.price, prevClose: info.prevClose || info.price, volume: info.volume || 0, time: now };
         }
       }
 
       for (const [yahooSym, info] of Object.entries(data.indices || {})) {
-        const q = info as any;
-        if (q && typeof q.price === 'number') {
+        if (info && typeof info.price === 'number') {
           newIndices[yahooSym] = {
-            price: q.price, change: q.change || 0, changePercent: q.changePercent || 0,
-            high: q.high || q.price, low: q.low || q.price,
-            open: q.open || q.price, prevClose: q.prevClose || q.price,
-            volume: q.volume || 0, bid: 0, ask: 0,
+            price: info.price, change: info.change || 0, changePercent: info.changePercent || 0,
+            high: info.high || info.price, low: info.low || info.price,
+            open: info.open || info.price, prevClose: info.prevClose || info.price,
+            volume: info.volume || 0, bid: 0, ask: 0,
             name: INDEX_NAMES[yahooSym] || yahooSym, timestamp: now,
           };
-          lastReal.current[yahooSym] = { price: q.price, prevClose: q.prevClose || q.price, volume: 0, time: now };
+          lastReal.current[yahooSym] = { price: info.prevClose || info.price, prevClose: info.prevClose || info.price, volume: 0, time: now };
         }
       }
 

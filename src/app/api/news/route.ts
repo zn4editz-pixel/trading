@@ -55,40 +55,15 @@ async function fetchMarketWatchNews(): Promise<{ headline: string; source: strin
   }
 }
 
-function generateMarketMoversHeadlines(): { headline: string; source: string; tickers: string[] }[] {
-  const items: { headline: string; source: string; tickers: string[] }[] = [];
-  const sources = ['Reuters', 'Bloomberg', 'CNBC', 'Financial Times', 'Economic Times', 'MoneyControl', 'Business Standard', 'Mint'];
-  const actions = ['surges', 'drops', 'rallies', 'slides', 'gains', 'falls', 'rises', 'declines', 'breaks out', 'corrects'];
-  const reasons = ['on strong Q3 results', 'amid global cues', 'on positive broker outlook', 'after strong volume breakout',
-    'on weak demand outlook', 'on rate cut hopes', 'on FII buying', 'on DII buying', 'after block deal', 'on strong delivery data',
-    'on bullish chart pattern', 'on short covering', 'ahead of budget', 'on rupee strength', 'on crude price dip',
-    'on positive macroeconomic data', 'on strong sectoral tailwinds', 'on earnings beat', 'on margin expansion'];
-  for (let i = 0; i < 10; i++) {
-    const shuffledTickers = [...ALL_TICKERS].sort(() => Math.random() - 0.5).slice(0, 1 + Math.floor(Math.random() * 3));
-    const tickerStr = shuffledTickers.join(', ');
-    const action = actions[Math.floor(Math.random() * actions.length)];
-    const reason = reasons[Math.floor(Math.random() * reasons.length)];
-    const source = sources[Math.floor(Math.random() * sources.length)];
-    items.push({
-      headline: `${tickerStr} ${action} ${reason}`,
-      source,
-      tickers: shuffledTickers,
-    });
-  }
-  return items;
-}
-
 export async function GET() {
   let news = await fetchYahooFinanceNews();
   if (!news || news.length === 0) {
     news = await fetchMarketWatchNews();
   }
-  const isGenerated = !news || news.length === 0;
-  if (isGenerated) {
-    news = generateMarketMoversHeadlines();
-  }
 
-  if (!news) news = [];
+  if (!news) {
+    return Response.json({ news: [], generated: false, count: 0 });
+  }
   const classifiedNews = news.map((item, idx) => {
     const text = item.headline.toLowerCase();
     const bullishWords = ['surge', 'rally', 'gain', 'breakout', 'bullish', 'upgrade', 'positive', 'growth', 'profit', 'rise', 'higher', 'beat', 'strong', 'bull', 'outperform', 'buy', 'overweight', 'upbeat', 'recovery', 'expansion', 'boom', 'opportunity', 'record', 'high'];
@@ -117,5 +92,5 @@ export async function GET() {
     };
   });
 
-  return Response.json({ news: classifiedNews, generated: isGenerated, count: classifiedNews.length });
+  return Response.json({ news: classifiedNews, generated: false, count: classifiedNews.length });
 }

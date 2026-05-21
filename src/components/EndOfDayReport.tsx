@@ -5,6 +5,24 @@ import { getAllPredictions, computeTrustMetrics, type StoredPrediction, type Tru
 export default function EndOfDayReport() {
   const [showReport, setShowReport] = useState(false);
   const [reportDate, setReportDate] = useState('');
+  const [totalPreds, setTotalPreds] = useState(0);
+  const [pendingCount, setPendingCount] = useState(0);
+
+  useEffect(() => {
+    try {
+      const { getAllPredictions } = require('@/lib/predictionStore');
+      const check = () => {
+        try {
+          const all = getAllPredictions();
+          setTotalPreds(all.length);
+          setPendingCount(all.filter((p: any) => !p.resolved).length);
+        } catch {}
+      };
+      check();
+      const t = setInterval(check, 10000);
+      return () => clearInterval(t);
+    } catch {}
+  }, []);
 
   useEffect(() => {
     const now = new Date();
@@ -41,7 +59,34 @@ export default function EndOfDayReport() {
   const partial = todaysResolved.filter(p => p.result === 'PARTIAL').length;
   const todayAccuracy = todaysResolved.length > 0 ? Math.round((correct + partial * 0.5) / todaysResolved.length * 100) : 0;
 
-  if (todaysResolved.length === 0 && metrics === null) return null;
+  const isAccumulating = totalPreds === 0;
+  if (isAccumulating) {
+    return (
+      <div className="border border-slate-800 bg-slate-900/30 rounded-xl backdrop-blur-sm overflow-hidden">
+        <div className="px-4 py-3 text-center space-y-2">
+          <div className="text-[9px] font-mono text-yellow-400 font-bold">⏳ Initializing</div>
+          <div className="text-[7px] font-mono text-slate-500">AI is scanning markets... predictions generating within 60s</div>
+          <div className="flex items-center justify-center gap-1.5 text-[7px] font-mono text-slate-600">
+            <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
+            Real data streaming
+          </div>
+        </div>
+      </div>
+    );
+  }
+  if (todaysResolved.length === 0 && metrics === null) {
+    return (
+      <div className="border border-slate-800 bg-slate-900/30 rounded-xl backdrop-blur-sm overflow-hidden">
+        <div className="px-4 py-3 text-center">
+          <div className="text-[8px] font-mono text-slate-400">{totalPreds} predictions · {pendingCount} pending</div>
+          <div className="text-[7px] font-mono text-slate-500 mt-1">First resolution batch within ~15 min</div>
+          <div className="w-full bg-slate-800 rounded-full h-1 mt-2">
+            <div className="h-1 rounded-full bg-emerald-500/50 animate-pulse" style={{ width: '15%' }} />
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="border border-slate-800 bg-slate-900/30 rounded-xl backdrop-blur-sm overflow-hidden">

@@ -9,7 +9,6 @@ import { getAdaptiveConfidence, buildAISnapshot } from '@/lib/ai';
 
 interface NewsItem { id: string; timestamp: string; source: string; region: string; headline: string; sentiment: string; impactScore: number; }
 
-const NEWS_SOURCES = ['Bloomberg', 'Reuters', 'CNBC', 'Financial Times', 'WSJ', 'MoneyControl', 'Economic Times', 'Mint', 'Livemint', 'Investors Chronicle', 'Business Standard', 'Forbes', 'ETMarkets'];
 
 import { INTERNATIONAL_TICKERS, ALL_TICKERS, getTickerName } from '@/lib/marketConfig';
 import { addNewsEvents, getNewsFeed, classifySentiment } from '@/lib/newsStore';
@@ -146,7 +145,6 @@ export default function AIAnalyticsHub({ marketMode }: { marketMode: 'INDIAN' | 
     const tickerStats = getAllTickerStats();
     setExperienceStats({ totalPreds: overall.totalPredictions, overallAcc: overall.overallAccuracy, tickerStats });
   }, [stocks, taData, sessionState, learningCounter]);
-  const usedNewsRef = useRef<Set<string>>(new Set());
   const newsFeedRef = useRef(newsFeed);
   const lastPredictTimeRef = useRef(0);
   const lastRecordHashRef = useRef('');
@@ -200,11 +198,13 @@ export default function AIAnalyticsHub({ marketMode }: { marketMode: 'INDIAN' | 
   // Compute predictions on throttle (every 60s) + marketMode/horizonFilter change
   useEffect(() => {
     const now = Date.now();
+    const priceMap = stocks as Record<string, QuoteData>;
+    const hasRealPrices = Object.values(priceMap).some(s => s?.price > 0);
+    if (!hasRealPrices) return; // wait for real data before setting timer
     if (now - lastPredictTimeRef.current < PREDICTION_INTERVAL) return;
     lastPredictTimeRef.current = now;
 
     const newTaMap: Record<string, TAIndicators> = {};
-    const priceMap = stocks as Record<string, QuoteData>;
 
     const newPredictions = PREDICTION_TICKERS.map(p => {
       const hist = getHistory(p.ticker);
@@ -534,7 +534,7 @@ export default function AIAnalyticsHub({ marketMode }: { marketMode: 'INDIAN' | 
     return templates;
   }, [movers, indices, predictions, taData]);
 
-  // Fetch real news from API, fallback to generated news
+  // Fetch real news from API only — no fake/generated headlines
   useEffect(() => {
     const doFetch = async () => {
       try {
@@ -547,84 +547,40 @@ export default function AIAnalyticsHub({ marketMode }: { marketMode: 'INDIAN' | 
               ...n,
               timestamp: new Date(n.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
             }));
-            if (stored.length > 0) { setNewsFeed(stored as any); return; }
-          }
-        }
-      } catch { /* fall through */ }
-
-      if (generateNewsHeadline.length === 0) return;
-      const count = Math.min(5, generateNewsHeadline.length);
-      const shuffled = [...generateNewsHeadline].sort(() => Math.random() - 0.5).slice(0, count);
-      const seedItems: NewsItem[] = shuffled.map((gen, idx) => {
-        const headline = gen();
-        usedNewsRef.current.add(headline);
-        return {
-          id: `seed-${idx}-${Date.now()}`,
-          timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
-          source: NEWS_SOURCES[Math.floor(Math.random() * NEWS_SOURCES.length)],
-          region: Math.random() > 0.45 ? 'INDIAN' : 'INTERNATIONAL',
-          headline,
-          sentiment: classifySentiment(headline) as any,
-          impactScore: 65 + Math.floor(Math.random() * 30),
-        };
-      });
-      setNewsFeed(seedItems);
-    };
-    doFetch();
-  }, [generateNewsHeadline]);
-
-  // Cycle news — periodic API refresh + live generated filler
-  useEffect(() => {
-    if (generateNewsHeadline.length === 0) return;
-
-    let apiIntervalCount = 0;
-    const timer = setInterval(async () => {
-      // Every 60s fetch from API
-      apiIntervalCount++;
-      if (apiIntervalCount % 10 === 0) {
-        try {
-          const res = await fetch('/api/news');
-          if (res.ok) {
-            const data = await res.json();
-            if (data.news && data.news.length > 0) {
-              addNewsEvents(data.news);
-              const stored = getNewsFeed(15).map(n => ({
-                ...n,
-                timestamp: new Date(n.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
-              }));
-              if (stored.length > 0) { setNewsFeed(stored as any); return; }
+            if (stored.length > 0) {
+              setNewsFeed(stored);
+              newsFeedRef.current = stored;
             }
           }
-        } catch { /* fall through */ }
-      }
+        }
+      } catch { /* API unavailable */ }
+    };
+    doFetch();
+  }, []);
 
-      // Live generated filler news
-      let headline = '';
-      let attempts = 0;
-      while (attempts < 20) {
-        const gen = generateNewsHeadline[Math.floor(Math.random() * generateNewsHeadline.length)];
-        const h = gen();
-        if (!usedNewsRef.current.has(h)) { headline = h; break; }
-        attempts++;
-      }
-      if (!headline) {
-        usedNewsRef.current.clear();
-        newsFeedRef.current.forEach(item => usedNewsRef.current.add(item.headline));
-        headline = generateNewsHeadline[Math.floor(Math.random() * generateNewsHeadline.length)]();
-      }
-      usedNewsRef.current.add(headline);
-      setNewsFeed(prev => [{
-        id: `news-${Date.now()}`,
-        timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
-        source: NEWS_SOURCES[Math.floor(Math.random() * NEWS_SOURCES.length)],
-        region: Math.random() > 0.45 ? 'INDIAN' : 'INTERNATIONAL',
-        headline,
-        sentiment: classifySentiment(headline) as any,
-        impactScore: 65 + Math.floor(Math.random() * 30),
-      }, ...prev.slice(0, 14)]);
-    }, 6000);
+  // Periodic news refresh (every 60s from real API only)
+  useEffect(() => {
+    const timer = setInterval(async () => {
+      try {
+        const res = await fetch('/api/news');
+        if (res.ok) {
+          const data = await res.json();
+          if (data.news && data.news.length > 0) {
+            addNewsEvents(data.news);
+            const stored = getNewsFeed(15).map(n => ({
+              ...n,
+              timestamp: new Date(n.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
+            }));
+            if (stored.length > 0) {
+              setNewsFeed(stored);
+              newsFeedRef.current = stored;
+            }
+          }
+        }
+      } catch { /* API unavailable */ }
+    }, 60000);
     return () => clearInterval(timer);
-  }, [generateNewsHeadline]);
+  }, []);
 
   return (
     <div className="border border-slate-800 bg-slate-900/20 rounded-2xl p-5 backdrop-blur-sm shadow-xl space-y-5 hover:border-slate-700/60 transition-all duration-500">
