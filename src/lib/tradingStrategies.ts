@@ -17,6 +17,8 @@ export interface StrategyRecommendation {
   catalyst: string;
   price: number;
   changePercent: number;
+  vetoed?: boolean;
+  newsSentiment?: number;
 }
 
 export interface StrategySummary {
@@ -49,20 +51,32 @@ export function generateAction(
   rsi: number,
   isNearSupport: boolean,
   isNearResistance: boolean,
-): RecommendationAction {
+  newsSentiment?: number,
+): { action: RecommendationAction; vetoed: boolean } {
+  let action: RecommendationAction = 'HOLD';
+
   if (direction === 'BULLISH') {
-    if (confidence >= 75 && !isNearResistance) return 'STRONG_BUY';
-    if (confidence >= 55 && !isNearResistance) return 'BUY';
-    if (rsi > 70) return 'HOLD';
-    return 'HOLD';
+    if (confidence >= 75 && !isNearResistance) action = 'STRONG_BUY';
+    else if (confidence >= 55 && !isNearResistance) action = 'BUY';
+    else if (rsi > 70) action = 'HOLD';
+    else action = 'HOLD';
+  } else if (direction === 'BEARISH') {
+    if (confidence >= 75 && !isNearSupport) action = 'STRONG_SELL';
+    else if (confidence >= 55 && !isNearSupport) action = 'SELL';
+    else if (rsi < 30) action = 'HOLD';
+    else action = 'HOLD';
   }
-  if (direction === 'BEARISH') {
-    if (confidence >= 75 && !isNearSupport) return 'STRONG_SELL';
-    if (confidence >= 55 && !isNearSupport) return 'SELL';
-    if (rsi < 30) return 'HOLD';
-    return 'HOLD';
+
+  // News Veto: suppress BUY signals when news sentiment is very negative
+  let vetoed = false;
+  if (newsSentiment !== undefined && newsSentiment < -0.5) {
+    if (action === 'STRONG_BUY' || action === 'BUY') {
+      action = 'HOLD';
+      vetoed = true;
+    }
   }
-  return 'HOLD';
+
+  return { action, vetoed };
 }
 
 export function generateHoldPeriod(style: TradingStyle): string {

@@ -33,6 +33,9 @@ function WorkspaceView() {
   const [time, setTime] = useState('');
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [guestTick, setGuestTick] = useState(0);
+  const [isAdmin, setIsAdmin] = useState(false);
+
+  useEffect(() => { setIsAdmin(getSessionRole() === 'admin'); }, []);
 
   const view = (searchParams.get('view') as NavView) || 'overview';
 
@@ -217,7 +220,7 @@ function WorkspaceView() {
             </div>
 
             {/* Share Access Panel */}
-            {getSessionRole() === 'admin' && (
+            {isAdmin && (
               <ShareAccessPanel />
             )}
 

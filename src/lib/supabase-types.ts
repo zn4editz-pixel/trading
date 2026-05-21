@@ -16,6 +16,8 @@ export interface Database {
       ai_failure_patterns: { Row: AIFailurePatternRow; Insert: AIFailurePatternInsert; Update: Partial<AIFailurePatternInsert> };
       ai_knowledge: { Row: AIKnowledgeRow; Insert: AIKnowledgeInsert; Update: Partial<AIKnowledgeInsert> };
       ai_evolution_reports: { Row: AIEvolutionReportRow; Insert: AIEvolutionReportInsert; Update: Partial<AIEvolutionReportInsert> };
+      ai_evolution_logs: { Row: AIEvolutionLogRow; Insert: AIEvolutionLogInsert; Update: Partial<AIEvolutionLogInsert> };
+      resolved_predictions_archive: { Row: ResolvedPredictionArchiveRow; Insert: ResolvedPredictionArchiveInsert; Update: Partial<ResolvedPredictionArchiveInsert> };
     };
   };
 }
@@ -186,3 +188,41 @@ export interface AIEvolutionReportRow {
   user_id: string;
 }
 export type AIEvolutionReportInsert = Omit<AIEvolutionReportRow, 'user_id'> & { user_id?: string };
+
+export interface AIEvolutionLogRow {
+  id: string;
+  weights: unknown;
+  default_weight: number;
+  total_samples: number;
+  overall_accuracy: number;
+  avg_deviation: number;
+  regime: string;
+  recorded_at: number;
+  user_id: string;
+}
+export type AIEvolutionLogInsert = Omit<AIEvolutionLogRow, 'user_id'> & { user_id?: string };
+
+export interface ResolvedPredictionArchiveRow {
+  id: string;
+  prediction_id: string;
+  ticker: string;
+  direction: string;
+  result: string;
+  accuracy_percent: number | null;
+  deviation_percent: number | null;
+  confidence: number;
+  regime: string;
+  day_of_week: number;
+  session_label: string;
+  rsi: number;
+  adx: number;
+  macd_histogram: number;
+  pct_change: number;
+  entry_price: number;
+  actual_price: number;
+  created_at: number;
+  resolved_at: number;
+  archived_at: number;
+  user_id: string;
+}
+export type ResolvedPredictionArchiveInsert = Omit<ResolvedPredictionArchiveRow, 'user_id'> & { user_id?: string };

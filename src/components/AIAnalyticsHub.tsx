@@ -114,6 +114,17 @@ export default function AIAnalyticsHub({ marketMode }: { marketMode: 'INDIAN' | 
   const sessionState = useMemo(() => getMarketSession(), []);
   const sessionSignal = useMemo(() => getSessionTradingSignal(sessionState), [sessionState]);
   const newsFeedRef = useRef(newsFeed);
+
+  // Composite news sentiment from -1 (very bearish) to +1 (very bullish)
+  const newsSentiment = useMemo(() => {
+    if (newsFeed.length === 0) return 0;
+    let total = 0;
+    for (const n of newsFeed) {
+      if (n.sentiment === 'BULLISH') total += n.impactScore * 0.01;
+      else if (n.sentiment === 'BEARISH') total -= n.impactScore * 0.01;
+    }
+    return Math.max(-1, Math.min(1, total / Math.max(1, newsFeed.length) * 3));
+  }, [newsFeed]);
   const lastPredictTimeRef = useRef(0);
   const lastRecordHashRef = useRef('');
 
@@ -1138,6 +1149,7 @@ export default function AIAnalyticsHub({ marketMode }: { marketMode: 'INDIAN' | 
           predictions={predictions}
           taData={taData}
           priceMap={stocks as Record<string, QuoteData>}
+          newsSentiment={newsSentiment}
         />
       )}
 
@@ -1663,11 +1675,12 @@ function SessionSignalsTab({
 }
 
 function StrategiesTab({
-  predictions, taData, priceMap,
+  predictions, taData, priceMap, newsSentiment = 0,
 }: {
   predictions: (PredictionScore & { name: string; timeframe: string; probability: number })[];
   taData: Record<string, TAIndicators>;
   priceMap: Record<string, QuoteData>;
+  newsSentiment?: number;
 }) {
   const strategies = useMemo((): StrategyRecommendation[] => {
     const out: StrategyRecommendation[] = [];
@@ -1683,7 +1696,7 @@ function StrategiesTab({
       const style = classifyTradingStyle(ta.atr, price, ta.adx, ta.rsi, ta.bollinger.width, p.confidence, months);
       const nearSupport = ta.support > 0 && Math.abs(price - ta.support) / price < 0.02;
       const nearResistance = ta.resistance > 0 && Math.abs(price - ta.resistance) / price < 0.02;
-      const action = generateAction(p.direction, p.confidence, ta.rsi, nearSupport, nearResistance);
+      const { action, vetoed } = generateAction(p.direction, p.confidence, ta.rsi, nearSupport, nearResistance, newsSentiment);
       const stopLoss = p.direction === 'BULLISH'
         ? parseFloat((price * (1 - atrPct * 0.015)).toFixed(2))
         : parseFloat((price * (1 + atrPct * 0.015)).toFixed(2));
@@ -1692,6 +1705,9 @@ function StrategiesTab({
         supertrendDirection: ta.supertrend.direction, bollingerWidth: ta.bollinger.width,
         atrPct, isNearSupport: nearSupport, isNearResistance: nearResistance, patternSignal: null,
       });
+      const finalCatalyst = vetoed
+        ? `${catalyst} · Signal suppressed due to high negative news sentiment (${(newsSentiment * 100).toFixed(0)}%)`
+        : catalyst;
       const s = priceMap[p.ticker];
       out.push({
         ticker: p.ticker, name: p.name, style, action,
@@ -1700,13 +1716,15 @@ function StrategiesTab({
         riskLevel: ta.bollinger.width > 8 ? 'HIGH' : ta.bollinger.width > 5 ? 'MEDIUM' : 'LOW',
         holdPeriod: generateHoldPeriod(style),
         reasoning: p.reasoning.slice(0, 3),
-        catalyst,
+        catalyst: finalCatalyst,
         price: s?.price || price,
         changePercent: s?.changePercent || 0,
+        vetoed,
+        newsSentiment,
       });
     }
     return out.sort((a, b) => b.confidence - a.confidence);
-  }, [predictions, taData, priceMap]);
+  }, [predictions, taData, priceMap, newsSentiment]);
 
   const grouped = useMemo(() => {
     const map: Record<TradingStyle, StrategyRecommendation[]> = { SCALPING: [], DAY_TRADING: [], SWING: [], POSITION: [] };
@@ -1753,7 +1771,10 @@ function StrategiesTab({
                       <span className="text-xs font-bold font-mono text-white">{r.ticker}</span>
                       <span className="text-[7px] text-slate-500 font-mono ml-1">{r.name}</span>
                     </div>
-                    <span className={`text-[8px] font-bold px-1.5 py-0.5 rounded border ${actionColors[r.action]}`}>{r.action.replace('_', ' ')}</span>
+                    <div className="flex items-center gap-1">
+                      <span className={`text-[8px] font-bold px-1.5 py-0.5 rounded border ${actionColors[r.action]}`}>{r.action.replace('_', ' ')}</span>
+                      {r.vetoed && <span className="text-[6px] font-mono text-red-400 bg-red-950/30 border border-red-800/40 px-1 py-0.5 rounded">VETOED</span>}
+                    </div>
                   </div>
                   <div className="grid grid-cols-3 gap-1 mb-2 text-[8px] font-mono">
                     <div className="bg-slate-950 rounded p-1 text-center">

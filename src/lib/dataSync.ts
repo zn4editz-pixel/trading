@@ -56,6 +56,7 @@ const supabaseTableMap: Record<string, string> = {
   ai_kb_failure_patterns: 'ai_failure_patterns',
   ai_kb_indicator_weights: 'ai_weight_history',
   ai_kb_knowledge_snapshot: 'ai_knowledge',
+  ai_kb_experience_records: 'resolved_predictions_archive',
   opencode_prediction_store: 'predictions',
   opencode_ml_models: 'predictions',
   opencode_error_log: 'ai_decision_logs',
@@ -117,6 +118,37 @@ const supabaseAdapter: StorageAdapter = {
         }));
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         (async () => { try { await supabase.from('predictions').upsert(toInsert as any); } catch {} })();
+      } else if (table === 'ai_evolution_logs') {
+        // Indicator weights snapshot
+        const w = value as Record<string, unknown>;
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        (async () => { try { await supabase.from('ai_evolution_logs').insert({ weights: w.weights, default_weight: w.defaultWeight, total_samples: w.totalSamples, recorded_at: w.lastUpdated as number || Date.now() } as any); } catch {} })();
+      } else if (table === 'resolved_predictions_archive' && Array.isArray(value)) {
+        // Bulk insert resolved prediction records
+        const rows = value as Record<string, unknown>[];
+        const toInsert = rows.map((row: Record<string, unknown>) => ({
+          prediction_id: row.predictionId as string,
+          ticker: row.ticker as string,
+          direction: row.direction as string,
+          result: row.result as string,
+          accuracy_percent: row.accuracyPercent as number || null,
+          deviation_percent: row.deviationPercent as number || null,
+          confidence: row.confidence as number,
+          regime: row.regime as string || '',
+          day_of_week: row.dayOfWeek as number || 0,
+          session_label: row.sessionLabel as string || '',
+          rsi: row.rsi as number || 50,
+          adx: row.adx as number || 20,
+          macd_histogram: row.macdHistogram as number || 0,
+          pct_change: row.pctChange as number || 0,
+          entry_price: row.entryPrice as number || 0,
+          actual_price: row.actualPrice as number || 0,
+          created_at: row.createdAt as number || Date.now(),
+          resolved_at: row.resolvedAt as number || Date.now(),
+          archived_at: Date.now(),
+        }));
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        (async () => { try { await supabase.from('resolved_predictions_archive').upsert(toInsert as any); } catch {} })();
       }
     } catch { /* async fire-and-forget */ }
   },

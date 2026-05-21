@@ -1,4 +1,5 @@
-import { storage } from '@/lib/dataSync';
+import { storage, isSupabaseActive } from '@/lib/dataSync';
+import { getSupabase } from '@/lib/supabase';
 import type {
   IndicatorPerformanceRecord, ConfidenceCalibrationRecord, MarketRegimeRecord,
   SentimentImpactRecord, FailurePatternRecord, IndicatorWeightSet, AIKnowledgeSnapshot,
@@ -8,6 +9,46 @@ const KB_PREFIX = 'ai_kb_';
 
 function load<T>(key: string): T | null { return storage.get<T>(KB_PREFIX + key); }
 function save<T>(key: string, value: T): void { storage.set(KB_PREFIX + key, value); }
+
+// Cloud-first helpers for indicator weights
+interface EvolutionLogRow {
+  weights: Record<string, number> | null;
+  default_weight: number;
+  total_samples: number;
+  recorded_at: number;
+}
+
+async function fetchWeightsFromCloud(): Promise<IndicatorWeightSet | null> {
+  if (!isSupabaseActive()) return null;
+  try {
+    const supabase = getSupabase();
+    const { data, error } = await supabase
+      .from('ai_evolution_logs')
+      .select('weights, default_weight, total_samples, recorded_at')
+      .order('recorded_at', { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    if (error || !data) return null;
+    const row = data as unknown as EvolutionLogRow;
+    const raw = row.weights;
+    if (!raw) return null;
+    return {
+      weights: raw,
+      defaultWeight: row.default_weight || 1,
+      lastUpdated: row.recorded_at || Date.now(),
+      totalSamples: row.total_samples || 0,
+    };
+  } catch { return null; }
+}
+
+async function pushWeightsToCloud(ws: IndicatorWeightSet): Promise<void> {
+  if (!isSupabaseActive()) return;
+  try {
+    const supabase = getSupabase();
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    await supabase.from('ai_evolution_logs').insert({ weights: ws.weights, default_weight: ws.defaultWeight, total_samples: ws.totalSamples, recorded_at: Date.now() } as any);
+  } catch { /* fire-and-forget */ }
+}
 
 export function getAllIndicatorPerformance(): Record<string, IndicatorPerformanceRecord> {
   return load<Record<string, IndicatorPerformanceRecord>>('indicator_performance') || {};
@@ -148,7 +189,9 @@ export function updateFailurePattern(
 }
 
 export function getCurrentWeights(): IndicatorWeightSet {
-  return load<IndicatorWeightSet>('indicator_weights') || {
+  const local = load<IndicatorWeightSet>('indicator_weights');
+  // Return local weights if available (hydration will overwrite from cloud later)
+  return local || {
     weights: {
       rsi: 1, macd: 1, adx: 1, bollinger: 1, atr: 1, supertrend: 1,
       stochRsi: 1, ema: 1, volume: 1, vwap: 1, support: 1, resistance: 1,
@@ -159,6 +202,21 @@ export function getCurrentWeights(): IndicatorWeightSet {
 
 export function saveWeights(ws: IndicatorWeightSet): void {
   save('indicator_weights', ws);
+  pushWeightsToCloud(ws);
+}
+
+// Hydrate weights from Supabase — call once on app load
+let _hydrated = false;
+export async function hydrateWeightsFromCloud(): Promise<void> {
+  if (_hydrated) return;
+  _hydrated = true;
+  const cloud = await fetchWeightsFromCloud();
+  if (!cloud) return;
+  // Cloud-first: overwrite local with cloud weights if cloud is newer
+  const local = load<IndicatorWeightSet>('indicator_weights');
+  if (!local || cloud.lastUpdated > local.lastUpdated) {
+    save('indicator_weights', cloud);
+  }
 }
 
 export function updateIndicatorWeight(

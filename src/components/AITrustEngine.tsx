@@ -9,9 +9,10 @@ import { computeCalibration, type CalibrationMetrics } from '@/lib/calibrationEn
 import { runWalkForwardBacktest, compareMLvsRuleBased, type BacktestMetrics, type ABTestResult as BtABTestResult } from '@/lib/backtestEngine';
 import { getAILearningReport, getAILearningSnapshot, getAIIndicatorWeights, getAIIndicatorPerformance, getAIFailurePatterns } from '@/lib/aiLearningIntegration';
 
-function TrustGauge({ score }: { score: number }) {
-  const color = score >= 80 ? '#22c55e' : score >= 60 ? '#eab308' : score >= 40 ? '#f97316' : '#ef4444';
-  const label = score >= 80 ? 'HIGH TRUST' : score >= 60 ? 'MODERATE TRUST' : score >= 40 ? 'LOW TRUST' : 'CRITICAL';
+function TrustGauge({ score, resolvedCount }: { score: number; resolvedCount?: number }) {
+  const isCalibrating = resolvedCount !== undefined && resolvedCount < 10;
+  const color = isCalibrating ? '#6b7280' : score >= 80 ? '#22c55e' : score >= 60 ? '#eab308' : score >= 40 ? '#f97316' : '#ef4444';
+  const label = isCalibrating ? 'CALIBRATING…' : score >= 80 ? 'HIGH TRUST' : score >= 60 ? 'MODERATE TRUST' : score >= 40 ? 'LOW TRUST' : 'CRITICAL';
   return (
     <div className="flex items-center gap-4">
       <div className="relative w-24 h-24 shrink-0">
@@ -188,7 +189,7 @@ export default function AITrustEngine() {
             <>
           <div className="grid grid-cols-1 lg:grid-cols-4 gap-6">
             <div className="lg:col-span-1">
-              <TrustGauge score={metrics.trustScore} />
+              <TrustGauge score={metrics.trustScore} resolvedCount={resolvedPreds.length} />
             </div>
             <div className="lg:col-span-3 grid grid-cols-2 md:grid-cols-4 gap-3">
               <div className="bg-slate-950/50 rounded-xl p-3 border border-slate-800/50 text-center">
