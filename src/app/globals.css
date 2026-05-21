@@ -115,3 +115,8 @@ body {
 }
 .status-dot.green { color: #22c55e; box-shadow: 0 0 6px #22c55e; }
 .status-dot.red { color: #ef4444; box-shadow: 0 0 6px #ef4444; }
+
+@keyframes marquee {
+  0% { transform: translateX(0); }
+  100% { transform: translateX(-50%); }
+}

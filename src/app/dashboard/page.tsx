@@ -3,6 +3,7 @@ import React, { useState, useEffect, useMemo, Suspense } from 'react';
 import { useSearchParams } from 'next/navigation';
 import dynamic from 'next/dynamic';
 import { useMarketData } from '@/lib/MarketDataContext';
+import { INDEX_NAMES } from '@/lib/marketConfig';
 import TradingChart from '@/components/TradingChart';
 import AIAnalyticsHub from '@/components/AIAnalyticsHub';
 import SavingsEngine from '@/components/SavingsEngine';
@@ -26,7 +27,6 @@ const AITrustEngine = dynamic(() => import('@/components/AITrustEngine'), {
 
 function WorkspaceView() {
   const { indices, isLive, stocks } = useMarketData();
-  const [marketMode, setMarketMode] = useState<'INDIAN' | 'INTERNATIONAL'>('INDIAN');
   const [time, setTime] = useState('');
 
   useEffect(() => {
@@ -38,6 +38,17 @@ function WorkspaceView() {
 
   const nseIndex = indices['^NSEI'];
   const spIndex = indices['^GSPC'];
+
+  // Real-time scrolling price ticker
+  const tickerItems = useMemo(() => {
+    const items: { ticker: string; price: number; change: number; changePct: number }[] = [];
+    const preferred = ['^NSEI', '^BSESN', '^GSPC', '^IXIC', 'RELIANCE', 'TCS', 'HDFCBANK', 'INFY', 'ICICIBANK', 'SBIN', 'ITC', 'AAPL', 'MSFT', 'GOOGL', 'AMZN', 'NVDA', 'META', 'TSLA', 'JPM'];
+    for (const sym of preferred) {
+      const q = sym.startsWith('^') ? indices[sym] : stocks[sym];
+      if (q?.price && q.price > 0) items.push({ ticker: INDEX_NAMES[sym] || sym, price: q.price, change: q.change || 0, changePct: q.changePercent || 0 });
+    }
+    return items;
+  }, [stocks, indices]);
 
   // Build sector changes from real stock data
   const sectorChanges = useMemo(() => {
@@ -73,11 +84,26 @@ function WorkspaceView() {
 
   return (
     <div className="space-y-6 max-w-[1600px] mx-auto">
+      {/* Real-time price ticker */}
+      <div className="relative overflow-hidden h-8 bg-slate-900/80 border border-slate-800 rounded-xl flex items-center">
+        <div className="absolute left-0 top-0 bottom-0 z-10 bg-gradient-to-r from-slate-900 to-transparent w-8" />
+        <div className="absolute right-0 top-0 bottom-0 z-10 bg-gradient-to-l from-slate-900 to-transparent w-8" />
+        <div className="flex animate-marquee gap-8 whitespace-nowrap px-4" style={{ animation: 'marquee 30s linear infinite' }}>
+          {tickerItems.map((item, i) => (
+            <div key={i} className="flex items-center gap-2 text-[9px] font-mono shrink-0">
+              <span className="font-bold text-white">{item.ticker}</span>
+              <span className="text-slate-300">${item.price.toFixed(2)}</span>
+              <span className={item.change >= 0 ? 'text-emerald-400' : 'text-red-400'}>{item.change >= 0 ? '+' : ''}{item.changePct.toFixed(2)}%</span>
+            </div>
+          ))}
+        </div>
+      </div>
+
       <div className="flex items-center justify-between border-b border-slate-800 pb-4">
         <div>
           <div className="flex items-center gap-3">
-            <h1 className="text-2xl font-bold tracking-tight text-white">Market Intelligence Engine</h1>
-            <span className="text-[8px] font-mono bg-slate-800 text-slate-400 px-2 py-0.5 rounded-full border border-slate-700">v2.4 · PRO</span>
+            <h1 className="text-2xl font-bold tracking-tight text-white">Quantum Alpha Terminal</h1>
+            <span className="text-[8px] font-mono bg-slate-800 text-slate-400 px-2 py-0.5 rounded-full border border-slate-700">v3.0 · PRO</span>
             <span className={`flex items-center gap-1 text-[8px] font-mono px-2 py-0.5 rounded-full border ${isLive ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20' : 'bg-red-500/10 text-red-400 border-red-500/20'}`}>
               <span className={`h-1.5 w-1.5 rounded-full ${isLive ? 'bg-emerald-500 animate-pulse' : 'bg-red-500'}`} />
               {isLive ? 'LIVE DATA' : 'CACHED'}
@@ -87,10 +113,6 @@ function WorkspaceView() {
             <p className="text-[10px] text-slate-500">Real Yahoo Finance data · Updates every 10s</p>
             <span className="text-[9px] text-slate-600 font-mono">{time}</span>
           </div>
-        </div>
-        <div className="bg-slate-900 border border-slate-800 p-1 rounded-xl flex gap-1">
-          <button onClick={() => setMarketMode('INDIAN')} className={`px-4 py-1.5 text-[10px] font-bold rounded-lg transition-all duration-200 ${marketMode === 'INDIAN' ? 'bg-emerald-500 text-slate-950 shadow-lg' : 'text-slate-400 hover:text-white'}`}>🇮🇳 NSE / BSE</button>
-          <button onClick={() => setMarketMode('INTERNATIONAL')} className={`px-4 py-1.5 text-[10px] font-bold rounded-lg transition-all duration-200 ${marketMode === 'INTERNATIONAL' ? 'bg-emerald-500 text-slate-950 shadow-lg' : 'text-slate-400 hover:text-white'}`}>🌐 Global / US</button>
         </div>
       </div>
 
@@ -154,8 +176,8 @@ function WorkspaceView() {
 
       <div className="grid grid-cols-1 xl:grid-cols-3 gap-6">
         <div className="xl:col-span-2 space-y-6">
-          <TradingChart marketMode={marketMode} />
-          <AIAnalyticsHub marketMode={marketMode} />
+          <TradingChart />
+          <AIAnalyticsHub marketMode="INDIAN" />
         </div>
         <div className="space-y-6">
           <SavingsEngine />

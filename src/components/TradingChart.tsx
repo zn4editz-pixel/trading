@@ -1,39 +1,36 @@
 'use client';
-import React, { useEffect, useRef, useState, useMemo } from 'react';
-import { createChart, CandlestickSeries, HistogramSeries, LineSeries, type IChartApi, type ISeriesApi, type CandlestickData, type HistogramData, type LineData, type Time, CrosshairMode, ColorType } from 'lightweight-charts';
+import React, { useEffect, useRef, useState, useMemo, useCallback } from 'react';
+import { createChart, CandlestickSeries, HistogramSeries, LineSeries, type IChartApi, type ISeriesApi, type LineData, type Time, CrosshairMode, ColorType } from 'lightweight-charts';
 import { useMarketData, type QuoteData } from '@/lib/MarketDataContext';
 import { calculateIndicators, type OHLC, type TAIndicators } from '@/lib/technicalAnalysis';
+import { ALL_TICKERS, INTERNATIONAL_TICKERS, INDEX_SYMBOLS, INDEX_NAMES, getTickerName } from '@/lib/marketConfig';
+import { detectPatterns, generatePatternSignal, type CandlePattern } from '@/lib/patternDetection';
 
-interface ChartCandle {
-  time: Time;
-  open: number;
-  high: number;
-  low: number;
-  close: number;
-  volume: number;
+interface ChartCandle { time: Time; open: number; high: number; low: number; close: number; volume: number; }
+interface StockOption { ticker: string; label: string; isIndex: boolean; }
+
+const INDEX_OPTIONS: StockOption[] = INDEX_SYMBOLS.map(s => ({ ticker: s, label: INDEX_NAMES[s] || s, isIndex: true }));
+const STOCK_OPTIONS: StockOption[] = ALL_TICKERS.map(t => ({ ticker: t, label: `${t} — ${getTickerName(t)}`, isIndex: false }));
+const TIMEFRAMES = ['1d', '1wk', '1mo'] as const;
+type Timeframe = typeof TIMEFRAMES[number];
+
+function makeSearchOptions(query: string): StockOption[] {
+  const q = query.toUpperCase();
+  if (!q) return [];
+  return [...INDEX_OPTIONS, ...STOCK_OPTIONS]
+    .filter(s => s.ticker.toUpperCase().includes(q) || s.label.toUpperCase().includes(q))
+    .slice(0, 20);
 }
 
-const TICKERS = [
-  { ticker: '^NSEI', label: 'NIFTY 50' },
-  { ticker: '^BSESN', label: 'SENSEX' },
-  { ticker: 'RELIANCE', label: 'RELIANCE' },
-  { ticker: 'TCS', label: 'TCS' },
-  { ticker: 'HDFCBANK', label: 'HDFCBANK' },
-  { ticker: 'INFY', label: 'INFY' },
-  { ticker: 'SBIN', label: 'SBIN' },
-  { ticker: 'ICICIBANK', label: 'ICICIBANK' },
-  { ticker: 'BHARTIARTL', label: 'BHARTIARTL' },
-  { ticker: 'ITC', label: 'ITC' },
-  { ticker: 'LT', label: 'LT' },
-  { ticker: 'TATASTEEL', label: 'TATASTEEL' },
-  { ticker: 'AAPL', label: 'AAPL' },
-  { ticker: 'MSFT', label: 'MSFT' },
-  { ticker: 'NVDA', label: 'NVDA' },
-];
+function getWatchlist(): string[] {
+  try { return JSON.parse(localStorage.getItem('watchlist') || '[]'); } catch { return []; }
+}
 
-const US_TICKERS = ['AAPL', 'MSFT', 'NVDA'];
+function saveWatchlist(list: string[]) {
+  localStorage.setItem('watchlist', JSON.stringify(list));
+}
 
-export default function TradingChart({ marketMode = 'INDIAN' }: { marketMode?: 'INDIAN' | 'INTERNATIONAL' }) {
+export default function TradingChart() {
   const chartContainerRef = useRef<HTMLDivElement>(null);
   const chartRef = useRef<IChartApi | null>(null);
   const candleSeriesRef = useRef<ISeriesApi<'Candlestick'> | null>(null);
@@ -46,156 +43,122 @@ export default function TradingChart({ marketMode = 'INDIAN' }: { marketMode?: '
   const resistanceLineRef = useRef<ISeriesApi<'Line'> | null>(null);
 
   const { getHistory, stocks, indices, connectionStatus } = useMarketData();
-  const filteredTickers = useMemo(() =>
-    TICKERS.filter(t =>
-      marketMode === 'INDIAN' ? !US_TICKERS.includes(t.ticker) : US_TICKERS.includes(t.ticker) || t.ticker.startsWith('^')
-    ), [marketMode]);
   const [selectedTicker, setSelectedTicker] = useState('^NSEI');
-  useEffect(() => { setSelectedTicker('^NSEI'); }, [marketMode]);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [showSearch, setShowSearch] = useState(false);
   const [ohlc, setOhlc] = useState({ open: 0, high: 0, low: 0, close: 0, volume: 0, change: 0, changePercent: 0 });
   const [candles, setCandles] = useState<ChartCandle[]>([]);
   const [ta, setTa] = useState<TAIndicators | null>(null);
-  const [showTickers, setShowTickers] = useState(false);
-  const tickerRef = useRef<HTMLDivElement>(null);
+  const [patterns, setPatterns] = useState<CandlePattern[]>([]);
+  const searchRef = useRef<HTMLDivElement>(null);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [timeframe, setTimeframe] = useState<Timeframe>('1d');
+  const [watchlist, setWatchlist] = useState<string[]>(getWatchlist);
+  const [showWatchlist, setShowWatchlist] = useState(false);
+  const [showAIPanel, setShowAIPanel] = useState(true);
+
+  useEffect(() => { setSelectedTicker('^NSEI'); }, []);
 
   const quoteData: QuoteData | undefined = selectedTicker.startsWith('^') ? indices[selectedTicker] : stocks[selectedTicker];
 
-  // Build candle history from API data
+  // Fetch history with timeframe
   useEffect(() => {
+    setCandles([]);
+    setTa(null);
+    setPatterns([]);
     const hist = getHistory(selectedTicker);
-    if (!hist || hist.length < 5) return;
+    if (hist && hist.length >= 5 && timeframe === '1d') {
+      setCandles(toChartCandles(hist));
+      return;
+    }
+    setHistoryLoading(true);
+    const yahooSym = selectedTicker.startsWith('^') ? selectedTicker : `${selectedTicker}.NS`;
+    fetch(`/api/history?symbol=${encodeURIComponent(yahooSym)}&interval=${timeframe}`)
+      .then(r => r.json())
+      .then(data => {
+        if (data.candles && data.candles.length >= 5) {
+          setCandles(toChartCandles(data.candles));
+        }
+      })
+      .catch(() => {})
+      .finally(() => setHistoryLoading(false));
+  }, [getHistory, selectedTicker, timeframe]);
+
+  function toChartCandles(hist: OHLC[]): ChartCandle[] {
     const today = new Date(); today.setHours(0, 0, 0, 0);
-    const chartCandles: ChartCandle[] = hist.map((c, i) => {
+    return hist.map((c, i) => {
       const d = new Date(today);
       d.setDate(d.getDate() - (hist.length - i));
       while (d.getDay() === 0 || d.getDay() === 6) d.setDate(d.getDate() + 1);
       return { time: (Math.floor(d.getTime() / 1000)) as Time, open: c.open, high: c.high, low: c.low, close: c.close, volume: c.volume };
     });
-    setCandles(chartCandles);
-  }, [getHistory, selectedTicker]);
+  }
 
-  // Build real-time latest candle
   const latestCandle = useMemo(() => {
     if (candles.length === 0 || !quoteData?.price) return null;
     const last = candles[candles.length - 1];
     const todayTime = Math.floor(Date.now() / 1000) as Time;
-    const open = quoteData.open && quoteData.open > 0 ? quoteData.open : last.close;
-    const high = quoteData.high && quoteData.high > 0 ? Math.max(quoteData.high, quoteData.price) : Math.max(last.high, quoteData.price);
-    const low = quoteData.low && quoteData.low > 0 ? Math.min(quoteData.low, quoteData.price) : Math.min(last.low, quoteData.price);
-    return { time: todayTime, open, high, low, close: quoteData.price, volume: quoteData.volume || last.volume };
+    return { time: todayTime, open: quoteData.open || last.close, high: Math.max(quoteData.high || last.high, quoteData.price), low: Math.min(quoteData.low || last.low, quoteData.price), close: quoteData.price, volume: quoteData.volume || last.volume };
   }, [candles, quoteData]);
 
-  // Update OHLC display
   useEffect(() => {
     if (quoteData?.price) {
-      setOhlc({
-        open: quoteData.open || 0, high: quoteData.high || 0, low: quoteData.low || 0,
-        close: quoteData.price, volume: quoteData.volume || 0,
-        change: quoteData.change || 0, changePercent: quoteData.changePercent || 0,
-      });
+      setOhlc({ open: quoteData.open || 0, high: quoteData.high || 0, low: quoteData.low || 0, close: quoteData.price, volume: quoteData.volume || 0, change: quoteData.change || 0, changePercent: quoteData.changePercent || 0 });
     } else if (candles.length > 0) {
       const last = candles[candles.length - 1];
       setOhlc(prev => ({ ...prev, open: last.open, high: last.high, low: last.low, close: last.close, volume: last.volume }));
     }
   }, [quoteData, candles]);
 
-  // Compute TA
   useEffect(() => {
     if (candles.length < 50) return;
-    const ohlcArray: OHLC[] = candles.map(c => ({ open: c.open, high: c.high, low: c.low, close: c.close, volume: c.volume }));
-    setTa(calculateIndicators(ohlcArray));
+    setTa(calculateIndicators(candles.map(c => ({ open: c.open, high: c.high, low: c.low, close: c.close, volume: c.volume }))));
+    setPatterns(detectPatterns(candles.map(c => ({ open: c.open, high: c.high, low: c.low, close: c.close, volume: c.volume }))));
   }, [candles]);
 
-  // Initialize chart (v5 API)
   useEffect(() => {
     if (!chartContainerRef.current) return;
     if (chartRef.current) { chartRef.current.remove(); chartRef.current = null; }
-
     const chart = createChart(chartContainerRef.current, {
-      width: chartContainerRef.current.clientWidth,
-      height: chartContainerRef.current.clientHeight,
+      width: chartContainerRef.current.clientWidth, height: chartContainerRef.current.clientHeight,
       layout: { background: { type: ColorType.Solid, color: '#0a0e17' }, textColor: '#6b7280', fontSize: 10, fontFamily: "'JetBrains Mono', 'Fira Code', monospace" },
       grid: { vertLines: { color: '#1a2030', style: 2 }, horzLines: { color: '#1a2030', style: 2 } },
       crosshair: { mode: CrosshairMode.Magnet, vertLine: { color: '#3b82f6', width: 1, style: 2, labelBackgroundColor: '#1e293b' }, horzLine: { color: '#3b82f6', width: 1, style: 2, labelBackgroundColor: '#1e293b' } },
       rightPriceScale: { borderColor: '#1e293b', scaleMargins: { top: 0.05, bottom: 0.25 }, textColor: '#6b7280', entireTextOnly: true },
-      timeScale: {
-        borderColor: '#1e293b', timeVisible: true, secondsVisible: false,
-        tickMarkFormatter: (time: number) => {
-          const d = new Date(time * 1000);
-          return d.toLocaleDateString('en-IN', { day: '2-digit', month: '2-digit' });
-        },
-      },
+      timeScale: { borderColor: '#1e293b', timeVisible: true, secondsVisible: false, tickMarkFormatter: (time: number) => new Date(time * 1000).toLocaleDateString('en-IN', { day: '2-digit', month: '2-digit' }) },
     });
-
-    // Candlestick series
-    candleSeriesRef.current = chart.addSeries(CandlestickSeries, {
-      upColor: '#22c55e', downColor: '#ef4444', borderDownColor: '#ef4444', borderUpColor: '#22c55e',
-      wickDownColor: '#ef4444', wickUpColor: '#22c55e',
-      priceFormat: { type: 'price', precision: 2, minMove: 0.05 },
-    });
-
-    // Volume histogram
-    volumeSeriesRef.current = chart.addSeries(HistogramSeries, {
-      color: '#22c55e33', priceFormat: { type: 'volume' },
-      priceScaleId: 'volume',
-    });
+    candleSeriesRef.current = chart.addSeries(CandlestickSeries, { upColor: '#22c55e', downColor: '#ef4444', borderDownColor: '#ef4444', borderUpColor: '#22c55e', wickDownColor: '#ef4444', wickUpColor: '#22c55e', priceFormat: { type: 'price', precision: 2, minMove: 0.05 } });
+    volumeSeriesRef.current = chart.addSeries(HistogramSeries, { color: '#22c55e33', priceFormat: { type: 'volume' }, priceScaleId: 'volume' });
     volumeSeriesRef.current.priceScale().applyOptions({ scaleMargins: { top: 0.85, bottom: 0 }, visible: true });
-
-    // Moving averages
     ma20Ref.current = chart.addSeries(LineSeries, { color: '#3b82f6', lineWidth: 1, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false });
     ma50Ref.current = chart.addSeries(LineSeries, { color: '#a855f7', lineWidth: 1, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false });
-    // Bollinger Bands
     bbUpperRef.current = chart.addSeries(LineSeries, { color: '#06b6d433', lineWidth: 1, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false });
     bbLowerRef.current = chart.addSeries(LineSeries, { color: '#06b6d433', lineWidth: 1, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false });
-    // S/R lines
     supportLineRef.current = chart.addSeries(LineSeries, { color: '#22c55e66', lineWidth: 1, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false, lineStyle: 2 });
     resistanceLineRef.current = chart.addSeries(LineSeries, { color: '#ef444466', lineWidth: 1, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false, lineStyle: 2 });
-
     chartRef.current = chart;
-
-    const handleResize = () => {
-      if (chartContainerRef.current && chartRef.current) {
-        chartRef.current.applyOptions({ width: chartContainerRef.current.clientWidth, height: chartContainerRef.current.clientHeight });
-      }
-    };
+    const handleResize = () => { if (chartContainerRef.current && chartRef.current) chartRef.current.applyOptions({ width: chartContainerRef.current.clientWidth, height: chartContainerRef.current.clientHeight }); };
     window.addEventListener('resize', handleResize);
     return () => { window.removeEventListener('resize', handleResize); chart.remove(); chartRef.current = null; };
   }, [selectedTicker]);
 
-  // Update chart data
   useEffect(() => {
     if (!candleSeriesRef.current || candles.length === 0) return;
     const allCandles = latestCandle ? [...candles.slice(0, -1), latestCandle] : candles;
-
     candleSeriesRef.current.setData(allCandles);
-
-    if (volumeSeriesRef.current) {
-      const volData = allCandles.map(c => ({ time: c.time, value: c.volume, color: c.close >= c.open ? '#22c55e33' : '#ef444433' }));
-      volumeSeriesRef.current.setData(volData);
-    }
-
+    if (volumeSeriesRef.current) volumeSeriesRef.current.setData(allCandles.map(c => ({ time: c.time, value: c.volume, color: c.close >= c.open ? '#22c55e33' : '#ef444433' })));
     if (allCandles.length >= 50) {
       const closes = allCandles.map(c => c.close);
-
-      // MA20
       if (ma20Ref.current) {
         const d: LineData[] = [];
-        for (let i = 19; i < closes.length; i++) {
-          d.push({ time: allCandles[i].time, value: closes.slice(i - 19, i + 1).reduce((a, b) => a + b, 0) / 20 });
-        }
+        for (let i = 19; i < closes.length; i++) d.push({ time: allCandles[i].time, value: closes.slice(i - 19, i + 1).reduce((a, b) => a + b, 0) / 20 });
         if (d.length > 0) ma20Ref.current.setData(d);
       }
-
-      // MA50
       if (ma50Ref.current) {
         const d: LineData[] = [];
-        for (let i = 49; i < closes.length; i++) {
-          d.push({ time: allCandles[i].time, value: closes.slice(i - 49, i + 1).reduce((a, b) => a + b, 0) / 50 });
-        }
+        for (let i = 49; i < closes.length; i++) d.push({ time: allCandles[i].time, value: closes.slice(i - 49, i + 1).reduce((a, b) => a + b, 0) / 50 });
         if (d.length > 0) ma50Ref.current.setData(d);
       }
-
-      // Bollinger Bands
       if (bbUpperRef.current && bbLowerRef.current) {
         const up: LineData[] = []; const lo: LineData[] = [];
         for (let i = 19; i < closes.length; i++) {
@@ -208,49 +171,101 @@ export default function TradingChart({ marketMode = 'INDIAN' }: { marketMode?: '
         if (up.length > 0) bbUpperRef.current.setData(up);
         if (lo.length > 0) bbLowerRef.current.setData(lo);
       }
-
-      // S/R lines
-      if (ta && supportLineRef.current && ta.support > 0) {
-        supportLineRef.current.setData([{ time: allCandles[0].time, value: ta.support }, { time: allCandles[allCandles.length - 1].time, value: ta.support }]);
-      }
-      if (ta && resistanceLineRef.current && ta.resistance > 0) {
-        resistanceLineRef.current.setData([{ time: allCandles[0].time, value: ta.resistance }, { time: allCandles[allCandles.length - 1].time, value: ta.resistance }]);
-      }
+      if (ta && supportLineRef.current && ta.support > 0) supportLineRef.current.setData([{ time: allCandles[0].time, value: ta.support }, { time: allCandles[allCandles.length - 1].time, value: ta.support }]);
+      if (ta && resistanceLineRef.current && ta.resistance > 0) resistanceLineRef.current.setData([{ time: allCandles[0].time, value: ta.resistance }, { time: allCandles[allCandles.length - 1].time, value: ta.resistance }]);
     }
   }, [candles, latestCandle, ta]);
 
-  // Click outside dropdown
   useEffect(() => {
-    function handleClick(e: MouseEvent) {
-      if (tickerRef.current && !tickerRef.current.contains(e.target as Node)) setShowTickers(false);
-    }
+    function handleClick(e: MouseEvent) { if (searchRef.current && !searchRef.current.contains(e.target as Node)) setShowSearch(false); }
     document.addEventListener('mousedown', handleClick);
     return () => document.removeEventListener('mousedown', handleClick);
   }, []);
 
+  const toggleWatchlist = useCallback((ticker: string) => {
+    setWatchlist(prev => {
+      const next = prev.includes(ticker) ? prev.filter(t => t !== ticker) : [...prev, ticker];
+      saveWatchlist(next);
+      return next;
+    });
+  }, []);
+
+  const searchResults = useMemo(() => makeSearchOptions(searchQuery), [searchQuery]);
   const isPositive = ohlc.close >= ohlc.open && ohlc.change >= 0;
+  const selectedLabel = INDEX_NAMES[selectedTicker] || getTickerName(selectedTicker) || selectedTicker;
+  const patternSignal = useMemo(() => candles.length >= 3 ? generatePatternSignal(selectedTicker, candles.map(c => ({ open: c.open, high: c.high, low: c.low, close: c.close, volume: c.volume }))) : null, [candles, selectedTicker]);
 
   return (
     <div className="relative w-full h-full min-h-[520px] flex flex-col select-none rounded-2xl overflow-hidden border border-slate-800/80 bg-slate-950 shadow-2xl">
       {/* Top bar */}
       <div className="flex items-center justify-between px-4 py-2 bg-slate-900/80 border-b border-slate-800/60 backdrop-blur-md shrink-0 z-10">
         <div className="flex items-center gap-3">
-          <div className="relative" ref={tickerRef}>
-            <button onClick={() => setShowTickers(!showTickers)}
-              className="flex items-center gap-2 px-3 py-1.5 bg-slate-800/80 border border-slate-700/60 rounded-lg text-sm font-bold font-mono text-white hover:bg-slate-700/60 transition-all">
-              {filteredTickers.find(t => t.ticker === selectedTicker)?.label || selectedTicker}
-              <svg className="w-3 h-3 text-slate-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" /></svg>
-            </button>
-            {showTickers && (
-              <div className="absolute top-full left-0 mt-1 bg-slate-900 border border-slate-700/60 rounded-lg shadow-2xl shadow-black/50 backdrop-blur-xl z-50 min-w-[160px] max-h-[360px] overflow-y-auto">
-                {filteredTickers.map(t => (
-                  <button key={t.ticker} onClick={() => { setSelectedTicker(t.ticker); setShowTickers(false); }}
-                    className={`w-full text-left px-3 py-2 text-[11px] font-mono transition-all hover:bg-slate-800/60 ${selectedTicker === t.ticker ? 'text-emerald-400 bg-slate-800/40' : 'text-slate-400'}`}>{t.label}</button>
+          {/* Search */}
+          <div className="relative" ref={searchRef}>
+            <input value={showSearch ? searchQuery : `${selectedTicker} — ${selectedLabel}`}
+              onChange={e => { setSearchQuery(e.target.value); setShowSearch(true); }}
+              onFocus={() => { setSearchQuery(''); setShowSearch(true); }}
+              placeholder="Search stock..."
+              className="w-48 px-3 py-1.5 bg-slate-800/80 border border-slate-700/60 rounded-lg text-xs font-mono text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500/60 focus:ring-1 focus:ring-emerald-500/20 cursor-pointer" />
+            {showSearch && (
+              <div className="absolute top-full left-0 mt-1 bg-slate-900 border border-slate-700/60 rounded-lg shadow-2xl shadow-black/50 backdrop-blur-xl z-50 min-w-[360px] max-h-[400px] overflow-y-auto">
+                {searchResults.length === 0 && searchQuery.length > 0 && (
+                  <div className="px-3 py-4 text-[10px] font-mono text-slate-500 text-center">No matches</div>
+                )}
+                {searchResults.length === 0 && searchQuery.length === 0 && (
+                  <div className="px-3 py-1.5 text-[8px] font-mono text-slate-600">
+                    <div className="font-bold text-slate-500 px-3 py-1 uppercase tracking-wider">Indices</div>
+                    {INDEX_OPTIONS.map(s => (
+                      <button key={s.ticker} onClick={() => { setSelectedTicker(s.ticker); setShowSearch(false); setSearchQuery(''); }}
+                        className={`w-full text-left px-3 py-1.5 text-[11px] font-mono transition-all hover:bg-slate-800/60 ${selectedTicker === s.ticker ? 'text-emerald-400 bg-slate-800/40' : 'text-slate-400'}`}>{s.label}</button>
+                    ))}
+                    <div className="font-bold text-slate-500 px-3 py-1 mt-1 uppercase tracking-wider border-t border-slate-800/50 pt-2">Watchlist ({watchlist.length})</div>
+                    {watchlist.length === 0 && <div className="text-slate-600 px-3 py-2 text-[9px]">Click ★ to add stocks to your watchlist</div>}
+                    {watchlist.map(t => (
+                      <button key={t} onClick={() => { setSelectedTicker(t); setShowSearch(false); setSearchQuery(''); }}
+                        className={`w-full text-left px-3 py-1.5 text-[11px] font-mono transition-all hover:bg-slate-800/60 flex items-center justify-between ${selectedTicker === t ? 'text-emerald-400 bg-slate-800/40' : 'text-slate-400'}`}>
+                        <span>{t} — {getTickerName(t)}</span>
+                        <span className="text-yellow-400 text-[8px]">★</span>
+                      </button>
+                    ))}
+                    <div className="font-bold text-slate-500 px-3 py-1 mt-1 uppercase tracking-wider border-t border-slate-800/50 pt-2">Stocks ({ALL_TICKERS.length})</div>
+                    <div className="text-slate-600 px-3 py-2 text-[9px]">Type to search all stocks...</div>
+                  </div>
+                )}
+                {searchResults.map(s => (
+                  <button key={s.ticker} onClick={() => { setSelectedTicker(s.ticker); setShowSearch(false); setSearchQuery(''); }}
+                    className={`w-full text-left px-3 py-2 text-[11px] font-mono transition-all hover:bg-slate-800/60 flex items-center justify-between ${selectedTicker === s.ticker ? 'text-emerald-400 bg-slate-800/40' : 'text-slate-400'}`}>
+                    <span>{s.isIndex ? s.label : s.ticker}</span>
+                    <div className="flex items-center gap-2">
+                      <span className="text-[8px] text-slate-600">{s.isIndex ? 'INDEX' : (INTERNATIONAL_TICKERS.includes(s.ticker) ? 'US' : 'NSE')}</span>
+                      <button onClick={e => { e.stopPropagation(); toggleWatchlist(s.ticker); }}
+                        className={`text-[10px] ${watchlist.includes(s.ticker) ? 'text-yellow-400' : 'text-slate-700 hover:text-slate-500'}`}>
+                        {watchlist.includes(s.ticker) ? '★' : '☆'}
+                      </button>
+                    </div>
+                  </button>
                 ))}
               </div>
             )}
           </div>
-          <div className="h-6 w-px bg-slate-700/60 mx-1" />
+
+          {/* Watchlist button */}
+          <button onClick={() => setShowWatchlist(!showWatchlist)}
+            className="relative px-2 py-1.5 text-[10px] font-mono rounded-lg bg-slate-800/60 border border-slate-700/60 text-slate-400 hover:text-yellow-400 hover:border-yellow-500/40 transition-all">
+            ★ <span className="text-[8px]">{watchlist.length}</span>
+          </button>
+
+          {/* Timeframe selector */}
+          <div className="flex bg-slate-800/60 border border-slate-700/60 rounded-lg p-0.5">
+            {TIMEFRAMES.map(tf => (
+              <button key={tf} onClick={() => setTimeframe(tf)}
+                className={`px-2 py-1 text-[9px] font-bold font-mono rounded-md transition-all ${timeframe === tf ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30' : 'text-slate-500 hover:text-white'}`}>
+                {tf.toUpperCase()}
+              </button>
+            ))}
+          </div>
+
+          <div className="h-6 w-px bg-slate-700/60" />
           <div className="flex items-center gap-2">
             <button className="px-3 py-1.5 text-[10px] font-bold font-mono rounded-lg bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 hover:bg-emerald-500/25 transition-all">BUY</button>
             <button className="px-3 py-1.5 text-[10px] font-bold font-mono rounded-lg bg-red-500/15 text-red-400 border border-red-500/30 hover:bg-red-500/25 transition-all">SELL</button>
@@ -259,18 +274,27 @@ export default function TradingChart({ marketMode = 'INDIAN' }: { marketMode?: '
 
         {/* OHLC */}
         <div className="flex items-center gap-4 text-[10px] font-mono">
-          <div className="flex items-center gap-1.5"><span className="text-slate-500">O</span><span className={isPositive ? 'text-emerald-400' : 'text-red-400'}>{ohlc.open.toFixed(2)}</span></div>
-          <div className="flex items-center gap-1.5"><span className="text-slate-500">H</span><span className={isPositive ? 'text-emerald-400' : 'text-red-400'}>{ohlc.high.toFixed(2)}</span></div>
-          <div className="flex items-center gap-1.5"><span className="text-slate-500">L</span><span className={isPositive ? 'text-emerald-400' : 'text-red-400'}>{ohlc.low.toFixed(2)}</span></div>
-          <div className="flex items-center gap-1.5"><span className="text-slate-500">C</span><span className={`font-bold ${isPositive ? 'text-emerald-400' : 'text-red-400'}`}>{ohlc.close.toFixed(2)}</span></div>
-          <div className="h-4 w-px bg-slate-700/40" />
-          <div className={`font-bold ${ohlc.change >= 0 ? 'text-emerald-400' : 'text-red-400'}`}>{ohlc.change >= 0 ? '+' : ''}{ohlc.change.toFixed(2)} ({ohlc.changePercent >= 0 ? '+' : ''}{ohlc.changePercent.toFixed(2)}%)</div>
-          <div className="h-4 w-px bg-slate-700/40" />
-          <div className="text-slate-500">Vol: {(ohlc.volume / 1e6).toFixed(2)}M</div>
+          {historyLoading ? (
+            <span className="text-slate-500 text-[9px] animate-pulse">Loading history...</span>
+          ) : (
+            <>
+              <div className="flex items-center gap-1.5"><span className="text-slate-500">O</span><span className={isPositive ? 'text-emerald-400' : 'text-red-400'}>{ohlc.open.toFixed(2)}</span></div>
+              <div className="flex items-center gap-1.5"><span className="text-slate-500">H</span><span className={isPositive ? 'text-emerald-400' : 'text-red-400'}>{ohlc.high.toFixed(2)}</span></div>
+              <div className="flex items-center gap-1.5"><span className="text-slate-500">L</span><span className={isPositive ? 'text-emerald-400' : 'text-red-400'}>{ohlc.low.toFixed(2)}</span></div>
+              <div className="flex items-center gap-1.5"><span className="text-slate-500">C</span><span className={`font-bold ${isPositive ? 'text-emerald-400' : 'text-red-400'}`}>{ohlc.close.toFixed(2)}</span></div>
+              <div className="h-4 w-px bg-slate-700/40" />
+              <div className={`font-bold ${ohlc.change >= 0 ? 'text-emerald-400' : 'text-red-400'}`}>{ohlc.change >= 0 ? '+' : ''}{ohlc.change.toFixed(2)} ({ohlc.changePercent >= 0 ? '+' : ''}{ohlc.changePercent.toFixed(2)}%)</div>
+              <div className="h-4 w-px bg-slate-700/40" />
+              <div className="text-slate-500">Vol: {(ohlc.volume / 1e6).toFixed(2)}M</div>
+            </>
+          )}
         </div>
 
-        {/* Signal badges */}
         <div className="flex items-center gap-3">
+          <button onClick={() => setShowAIPanel(!showAIPanel)}
+            className={`px-2 py-1 text-[8px] font-mono rounded-lg border transition-all ${showAIPanel ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/30' : 'bg-slate-800/40 text-slate-500 border-slate-700/40'}`}>
+            {showAIPanel ? '🧠 AI' : '🤖 AI'}
+          </button>
           {ta && (
             <span className={`text-[8px] font-bold font-mono px-2 py-0.5 rounded-full border ${ta.rsi > 60 ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/30' : ta.rsi < 40 ? 'bg-red-500/10 text-red-400 border-red-500/30' : 'bg-yellow-500/10 text-yellow-400 border-yellow-500/30'}`}>
               {ta.rsi > 60 ? 'Bullish' : ta.rsi < 40 ? 'Bearish' : 'Neutral'} ({ta.rsi.toFixed(0)})
@@ -283,11 +307,36 @@ export default function TradingChart({ marketMode = 'INDIAN' }: { marketMode?: '
         </div>
       </div>
 
+      {/* Watchlist dropdown */}
+      {showWatchlist && (
+        <div className="absolute top-12 left-36 bg-slate-900 border border-slate-700/60 rounded-lg shadow-2xl shadow-black/50 backdrop-blur-xl z-50 w-[280px] max-h-[360px] overflow-y-auto">
+          <div className="text-[8px] font-bold text-slate-500 uppercase tracking-wider px-3 py-2 border-b border-slate-800">Watchlist ({watchlist.length})</div>
+          {watchlist.length === 0 && <div className="px-3 py-4 text-[9px] text-slate-600 text-center font-mono">Your watchlist is empty. Click ☆ on any stock to add it.</div>}
+          {watchlist.map(t => {
+            const q = stocks[t];
+            return (
+              <div key={t} className="flex items-center justify-between px-3 py-2 hover:bg-slate-800/40 cursor-pointer transition-all"
+                onClick={() => { setSelectedTicker(t); setShowWatchlist(false); }}>
+                <div>
+                  <div className="text-[11px] font-mono font-bold text-white">{t}</div>
+                  <div className="text-[7px] text-slate-600">{getTickerName(t)}</div>
+                </div>
+                <div className="text-right">
+                  <div className="text-[10px] font-mono font-bold text-white">{q?.price ? `$${q.price.toFixed(2)}` : '—'}</div>
+                  {q && <div className={`text-[8px] font-mono font-bold ${q.change >= 0 ? 'text-emerald-400' : 'text-red-400'}`}>{q.change >= 0 ? '+' : ''}{q.changePercent.toFixed(2)}%</div>}
+                </div>
+                <button onClick={e => { e.stopPropagation(); toggleWatchlist(t); }} className="text-yellow-400 text-[9px] ml-2 hover:text-yellow-300">★</button>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
       {/* Chart */}
       <div className="flex-1 relative">
         <div ref={chartContainerRef} className="absolute inset-0" />
 
-        {/* Key levels overlay */}
+        {/* S/R levels overlay */}
         {ta && (
           <div className="absolute top-2 left-2 bg-slate-900/70 backdrop-blur-md border border-slate-800/50 rounded-lg p-2.5 text-[8px] font-mono space-y-1 pointer-events-none z-10 min-w-[100px]">
             <div className="text-slate-500 uppercase tracking-wider text-[7px] font-bold">Levels</div>
@@ -296,9 +345,9 @@ export default function TradingChart({ marketMode = 'INDIAN' }: { marketMode?: '
           </div>
         )}
 
-        {/* TA indicator panel */}
+        {/* TA indicators */}
         {ta && (
-          <div className="absolute top-2 right-2 bg-slate-900/70 backdrop-blur-md border border-slate-800/50 rounded-lg p-2.5 text-[8px] font-mono space-y-1 pointer-events-none z-10 min-w-[110px]">
+          <div className="absolute top-2 right-36 bg-slate-900/70 backdrop-blur-md border border-slate-800/50 rounded-lg p-2.5 text-[8px] font-mono space-y-1 pointer-events-none z-10 min-w-[110px]">
             <div className="text-slate-500 uppercase tracking-wider text-[7px] font-bold">Indicators</div>
             <div className="flex justify-between"><span className="text-slate-500">RSI</span><span className={ta.rsi > 60 ? 'text-emerald-400' : ta.rsi < 40 ? 'text-red-400' : 'text-yellow-400'}>{ta.rsi.toFixed(1)}</span></div>
             <div className="flex justify-between"><span className="text-slate-500">ADX</span><span className="text-blue-400">{ta.adx.toFixed(1)}</span></div>
@@ -307,11 +356,60 @@ export default function TradingChart({ marketMode = 'INDIAN' }: { marketMode?: '
           </div>
         )}
 
-        {/* AI prediction marker */}
+        {/* AI Insight Panel */}
+        {showAIPanel && (patternSignal || ta) && (
+          <div className="absolute top-2 right-2 bg-slate-900/80 backdrop-blur-md border border-slate-700/60 rounded-lg p-3 z-10 min-w-[200px] max-w-[240px] shadow-2xl shadow-black/40">
+            <div className="flex items-center justify-between mb-2">
+              <span className="text-[7px] font-bold text-emerald-400 uppercase tracking-wider font-mono">🧠 AI Insight</span>
+              <button onClick={() => setShowAIPanel(false)} className="text-slate-600 hover:text-slate-400 text-[8px]">✕</button>
+            </div>
+
+            {/* Pattern signals */}
+            {patternSignal && patternSignal.patterns.length > 0 && (
+              <div className="mb-2">
+                <div className={`text-[8px] font-bold font-mono px-1.5 py-0.5 rounded border inline-block mb-1 ${
+                  patternSignal.netDirection === 'BULLISH' ? 'bg-emerald-500/15 text-emerald-400 border-emerald-900/40' :
+                  patternSignal.netDirection === 'BEARISH' ? 'bg-red-500/15 text-red-400 border-red-900/40' :
+                  'bg-slate-500/15 text-slate-400 border-slate-700'
+                }`}>
+                  {patternSignal.netDirection} Bias {patternSignal.netConfidence}%
+                </div>
+                {patternSignal.patterns.slice(0, 3).map((p, i) => (
+                  <div key={i} className="text-[7px] font-mono text-slate-300 flex items-start gap-1 py-0.5">
+                    <span className={`shrink-0 mt-0.5 ${p.direction === 'BULLISH' ? 'text-emerald-400' : p.direction === 'BEARISH' ? 'text-red-400' : 'text-yellow-400'}`}>
+                      {p.direction === 'BULLISH' ? '▲' : p.direction === 'BEARISH' ? '▼' : '◆'}
+                    </span>
+                    <span><b>{p.name}</b> — {p.description}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {/* TA-based direction */}
+            {ta && (
+              <div className="space-y-1 text-[7px] font-mono border-t border-slate-800/60 pt-2 mt-1">
+                <div className="flex justify-between"><span className="text-slate-500">Trend</span><span className={ta.supertrend.direction === 'up' ? 'text-emerald-400' : 'text-red-400'}>{ta.supertrend.direction.toUpperCase()}</span></div>
+                <div className="flex justify-between"><span className="text-slate-500">Momentum</span><span className={ta.macd.histogram > 0 ? 'text-emerald-400' : 'text-red-400'}>{ta.macd.histogram > 0 ? 'Bullish' : 'Bearish'}</span></div>
+                <div className="flex justify-between"><span className="text-slate-500">Volatility</span><span className={ta.bollinger.width > 8 ? 'text-red-400' : 'text-slate-300'}>{ta.bollinger.width.toFixed(1)}%</span></div>
+                {patternSignal && patternSignal.patterns.length === 0 && (
+                  <div className="text-slate-600 pt-1">No candlestick patterns detected</div>
+                )}
+                <div className="text-slate-600 mt-1 text-[6px]">
+                  Confidence: <span className="text-white">{patternSignal?.netConfidence || ta ? Math.round(Math.min(ta.adx * 1.5 + 20, 85)) : 0}%</span>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* AI View bar */}
         {ta && ta.rsi > 50 && ta.adx > 25 && (
           <div className="absolute bottom-12 left-1/2 -translate-x-1/2 bg-yellow-500/10 backdrop-blur-md border border-yellow-500/30 rounded-lg px-3 py-1.5 text-[9px] font-mono text-yellow-400 pointer-events-none z-10 flex items-center gap-2">
             <span>🤖</span>
             <span>AI View: {ta.supertrend.direction === 'up' ? 'Bullish' : 'Bearish'} — RSI {ta.rsi.toFixed(0)}, ADX {ta.adx.toFixed(0)}</span>
+            {patternSignal && patternSignal.patterns.length > 0 && (
+              <span className="text-emerald-400">| {patternSignal.primaryPattern?.name} ({patternSignal.netConfidence}%)</span>
+            )}
           </div>
         )}
 

@@ -14,13 +14,20 @@ export async function GET(request: Request) {
     }
 
     const now = new Date();
+    const interval = searchParams.get('interval') || '1d';
+
+    const periodMap: Record<string, number> = { '1d': 2, '1wk': 5, '1mo': 10 };
+    const yearsBack = periodMap[interval] || 2;
     const period1 = new Date(now);
-    period1.setFullYear(period1.getFullYear() - 2);
+    period1.setFullYear(period1.getFullYear() - yearsBack);
+
+    const validIntervals = ['1d', '1wk', '1mo', '1m', '5m', '15m', '1h'];
+    const yahooInterval = validIntervals.includes(interval) ? interval : '1d';
 
     const result = await yahooFinance.chart(symbol, {
       period1,
       period2: now,
-      interval: '1d',
+      interval: yahooInterval as any,
       return: 'array',
     });
 
