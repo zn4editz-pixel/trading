@@ -56,6 +56,7 @@ export function MarketDataProvider({ children }: { children: React.ReactNode }) 
   const [connectionStatus, setConnectionStatus] = useState<ConnectionStatus>('disconnected');
   const [historyCache, setHistoryCache] = useState<Record<string, OHLC[]>>({});
   const [historyLoading, setHistoryLoading] = useState(true);
+  const [updateTick, setUpdateTick] = useState(0); // forces consumer re-render on every data fetch
   const lastReal = useRef<Record<string, { price: number; prevClose: number; volume: number; time: number }>>({});
   const sessionHL = useRef<Record<string, { high: number; low: number; open: number; day: string }>>({});
   const failCount = useRef(0);
@@ -151,6 +152,7 @@ export function MarketDataProvider({ children }: { children: React.ReactNode }) 
       setIndices(newIndices);
       setIsLive(true);
       setConnectionStatus('live');
+      setUpdateTick(t => t + 1);
       failCount.current = 0;
       reconnectAttempts.current = 0; // reset SSE backoff on successful poll
     } catch {

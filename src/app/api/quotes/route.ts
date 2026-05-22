@@ -1,47 +1,41 @@
 import { getEngineState } from '@/lib/engineState';
 import { fetchQuotesFromYahoo } from '@/lib/quoteFetcher';
 
-const cache: { data: string | null; timestamp: number; promise: Promise<string> | null } = {
-  data: null, timestamp: 0, promise: null,
-};
-const CACHE_TTL = 2_000;
+// Module-level cache — always has the last successful response
+let lastGoodResponse: string | null = null;
 
 export async function GET() {
   const engine = getEngineState();
 
-  // When engine is running, serve from engine cache — zero extra Yahoo calls
+  // 1. Use engine cache (fastest path, no Yahoo API calls)
   if (engine.running && engine.quotesPayload) {
+    lastGoodResponse = engine.quotesPayload;
     return new Response(engine.quotesPayload, {
       status: 200,
-      headers: { 'content-type': 'application/json' },
+      headers: { 'content-type': 'application/json', 'x-source': 'engine' },
     });
   }
 
-  // Fallback: direct Yahoo fetch with short cache
-  const now = Date.now();
-  if (cache.data && now - cache.timestamp < CACHE_TTL) {
-    return new Response(cache.data, { status: 200, headers: { 'content-type': 'application/json' } });
-  }
-
-  if (cache.promise) {
-    const body = await cache.promise;
-    return new Response(body, { status: 200, headers: { 'content-type': 'application/json' } });
-  }
-
-  cache.promise = (async () => {
-    try {
-      const data = await fetchQuotesFromYahoo();
-      const body = JSON.stringify({ ...data, timestamp: Date.now() });
-      cache.data = body;
-      cache.timestamp = Date.now();
-      return body;
-    } catch (error) {
-      return JSON.stringify({ error: error instanceof Error ? error.message : 'Unknown error', timestamp: Date.now() });
-    } finally {
-      cache.promise = null;
+  // 2. Fallback: fetch directly from Yahoo Finance
+  try {
+    const data = await fetchQuotesFromYahoo();
+    const body = JSON.stringify({ ...data, timestamp: Date.now() });
+    lastGoodResponse = body;
+    return new Response(body, {
+      status: 200,
+      headers: { 'content-type': 'application/json', 'x-source': 'direct' },
+    });
+  } catch (error) {
+    // 3. Last resort: return cached response, even if from an older cycle
+    if (lastGoodResponse) {
+      return new Response(lastGoodResponse, {
+        status: 200,
+        headers: { 'content-type': 'application/json', 'x-source': 'stale-cache' },
+      });
     }
-  })();
-
-  const body = await cache.promise;
-  return new Response(body, { status: 200, headers: { 'content-type': 'application/json' } });
+    return new Response(
+      JSON.stringify({ error: error instanceof Error ? error.message : 'Unknown error', timestamp: Date.now() }),
+      { status: 500, headers: { 'content-type': 'application/json' } },
+    );
+  }
 }
