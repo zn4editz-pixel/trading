@@ -1,3 +1,4 @@
+import { getEngineState } from '@/lib/engineState';
 import { fetchQuotesFromYahoo } from '@/lib/quoteFetcher';
 
 const cache: { data: string | null; timestamp: number; promise: Promise<string> | null } = {
@@ -6,8 +7,18 @@ const cache: { data: string | null; timestamp: number; promise: Promise<string> 
 const CACHE_TTL = 2_000;
 
 export async function GET() {
-  const now = Date.now();
+  const engine = getEngineState();
 
+  // When engine is running, serve from engine cache — zero extra Yahoo calls
+  if (engine.running && engine.quotesPayload) {
+    return new Response(engine.quotesPayload, {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+    });
+  }
+
+  // Fallback: direct Yahoo fetch with short cache
+  const now = Date.now();
   if (cache.data && now - cache.timestamp < CACHE_TTL) {
     return new Response(cache.data, { status: 200, headers: { 'content-type': 'application/json' } });
   }
