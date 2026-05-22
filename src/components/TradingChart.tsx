@@ -24,6 +24,18 @@ const REFRESH_MS: Record<string, number> = {
   '1m': 5_000, '5m': 10_000, '15m': 15_000, '1h': 30_000,
   '4h': 60_000, '1d': 30_000, '1wk': 120_000, '1mo': 120_000,
 };
+const MAX_RETRIES = 3;
+const RETRY_DELAY_MS = 2000;
+
+function fetchWithRetry(url: string, retries = MAX_RETRIES): Promise<Response> {
+  return fetch(url).then(r => {
+    if (!r.ok && retries > 0) {
+      return new Promise<Response>(resolve => setTimeout(resolve, RETRY_DELAY_MS)).then(() => fetchWithRetry(url, retries - 1));
+    }
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    return r;
+  });
+}
 
 function makeSearchOptions(query: string): StockOption[] {
   const q = query.toUpperCase();
@@ -65,8 +77,13 @@ export default function TradingChart() {
   const [watchlist, setWatchlist] = useState<string[]>(getWatchlist);
   const [showWatchlist, setShowWatchlist] = useState(false);
   const [showAIPanel, setShowAIPanel] = useState(true);
+  const [showVolume, setShowVolume] = useState(true);
+  const [fetchError, setFetchError] = useState<string | null>(null);
+  const timeframeRef = useRef(timeframe);
+  timeframeRef.current = timeframe;
   const [lastUpdated, setLastUpdated] = useState(0);
   const liveCandleRef = useRef<{ time: Time; open: number; high: number; low: number; close: number } | null>(null);
+  const cancellerRef = useRef(false);
 
   const quoteData: QuoteData | undefined = selectedTicker.startsWith('^') ? indices[selectedTicker] : stocks[selectedTicker];
 
@@ -120,19 +137,20 @@ export default function TradingChart() {
     return { time: ref.time as Time, open: ref.open, high: ref.high, low: ref.low, close: ref.close, volume: quoteData.volume || last.volume };
   }, [candles, quoteData]);
 
-  // Fetch history with timeframe + real-time refresh polling
+  // Fetch history with retry, cancellation, and error state
   useEffect(() => {
-    let cancelled = false;
+    cancellerRef.current = false;
     let pollTimer: ReturnType<typeof setTimeout> | null = null;
-    const clear = () => { cancelled = true; if (pollTimer) clearTimeout(pollTimer); };
     liveCandleRef.current = null;
     setCandles([]);
     setLastUpdated(0);
+    setFetchError(null);
 
     const fetchHistory = () => {
-      if (cancelled) return;
-      const isIntraday = ['1m', '5m', '15m', '1h', '4h'].includes(timeframe);
-      if (!isIntraday) {
+      if (cancellerRef.current) return;
+      if (['1m', '5m', '15m', '1h', '4h'].includes(timeframe)) {
+        // intraday must fetch from API
+      } else {
         const hist = getHistory(selectedTicker);
         if (hist && hist.length >= 5 && timeframe === '1d') {
           setCandles(toChartCandles(hist));
@@ -141,58 +159,54 @@ export default function TradingChart() {
         }
       }
       setHistoryLoading(true);
+      setFetchError(null);
       const yahooSym = selectedTicker.startsWith('^') ? selectedTicker : `${selectedTicker}.NS`;
-      fetch(`/api/history?symbol=${encodeURIComponent(yahooSym)}&interval=${timeframe}`)
+      fetchWithRetry(`/api/history?symbol=${encodeURIComponent(yahooSym)}&interval=${timeframe}`)
         .then(r => r.json())
         .then(data => {
-          if (!cancelled && data.candles && data.candles.length >= 5) {
+          if (cancellerRef.current) return;
+          if (data.candles && data.candles.length >= 5) {
             setCandles(toChartCandles(data.candles));
             setLastUpdated(Date.now());
+          } else {
+            setFetchError('Insufficient data for this timeframe');
           }
         })
-        .catch(() => {})
-        .finally(() => { if (!cancelled) setHistoryLoading(false); });
+        .catch((err: Error) => {
+          if (!cancellerRef.current) setFetchError(err.message || 'Failed to load chart data');
+        })
+        .finally(() => { if (!cancellerRef.current) setHistoryLoading(false); });
     };
 
     fetchHistory();
 
-    // Poll for refresh at timeframe-appropriate intervals
     const intervalMs = REFRESH_MS[timeframe] || 60_000;
     const scheduleNext = () => {
-      if (cancelled) return;
+      if (cancellerRef.current) return;
       pollTimer = setTimeout(() => {
-        if (cancelled) return;
+        if (cancellerRef.current) return;
         fetchHistory();
         scheduleNext();
       }, intervalMs);
     };
     scheduleNext();
 
-    return clear;
+    return () => { cancellerRef.current = true; if (pollTimer) clearTimeout(pollTimer); };
   }, [getHistory, selectedTicker, timeframe]);
 
+  // Create chart once on mount — ResizeObserver for proper container tracking
   useEffect(() => {
     if (!chartContainerRef.current) return;
     if (chartRef.current) { chartRef.current.remove(); chartRef.current = null; }
-    const chart = createChart(chartContainerRef.current, {
-      width: chartContainerRef.current.clientWidth, height: chartContainerRef.current.clientHeight,
+
+    const container = chartContainerRef.current;
+    const chart = createChart(container, {
+      width: container.clientWidth, height: container.clientHeight,
       layout: { background: { type: ColorType.Solid, color: '#0a0e17' }, textColor: '#6b7280', fontSize: 10, fontFamily: "'JetBrains Mono', 'Fira Code', monospace" },
       grid: { vertLines: { color: '#1a2030', style: 2 }, horzLines: { color: '#1a2030', style: 2 } },
       crosshair: { mode: CrosshairMode.Magnet, vertLine: { color: '#3b82f6', width: 1, style: 2, labelBackgroundColor: '#1e293b' }, horzLine: { color: '#3b82f6', width: 1, style: 2, labelBackgroundColor: '#1e293b' } },
       rightPriceScale: { borderColor: '#1e293b', scaleMargins: { top: 0.05, bottom: 0.25 }, textColor: '#6b7280', entireTextOnly: true },
-      timeScale: {
-        borderColor: '#1e293b',
-        timeVisible: true,
-        secondsVisible: ['1m', '5m'].includes(timeframe),
-        tickMarkFormatter: (time: number) => {
-          const d = new Date(time * 1000);
-          const isIntraday = ['1m', '5m', '15m', '1h', '4h'].includes(timeframe);
-          if (isIntraday) {
-            return d.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' });
-          }
-          return d.toLocaleDateString('en-IN', { day: '2-digit', month: '2-digit' });
-        },
-      },
+      timeScale: { borderColor: '#1e293b', timeVisible: true, secondsVisible: ['1m', '5m'].includes(timeframe), tickMarkFormatter: (time: number) => { const d = new Date(time * 1000); const tf = timeframeRef.current; return ['1m','5m','15m','1h','4h'].includes(tf) ? d.toLocaleTimeString('en-IN',{hour:'2-digit',minute:'2-digit'}) : d.toLocaleDateString('en-IN',{day:'2-digit',month:'2-digit'}); } },
     });
     candleSeriesRef.current = chart.addSeries(CandlestickSeries, { upColor: '#22c55e', downColor: '#ef4444', borderDownColor: '#ef4444', borderUpColor: '#22c55e', wickDownColor: '#ef4444', wickUpColor: '#22c55e', priceFormat: { type: 'price', precision: 2, minMove: 0.05 } });
     volumeSeriesRef.current = chart.addSeries(HistogramSeries, { color: '#22c55e33', priceFormat: { type: 'volume' }, priceScaleId: 'volume' });
@@ -204,10 +218,25 @@ export default function TradingChart() {
     supportLineRef.current = chart.addSeries(LineSeries, { color: '#22c55e66', lineWidth: 1, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false, lineStyle: 2 });
     resistanceLineRef.current = chart.addSeries(LineSeries, { color: '#ef444466', lineWidth: 1, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false, lineStyle: 2 });
     chartRef.current = chart;
-    const handleResize = () => { if (chartContainerRef.current && chartRef.current) chartRef.current.applyOptions({ width: chartContainerRef.current.clientWidth, height: chartContainerRef.current.clientHeight }); };
-    window.addEventListener('resize', handleResize);
-    return () => { window.removeEventListener('resize', handleResize); chart.remove(); chartRef.current = null; };
-  }, [selectedTicker, timeframe]);
+
+    const ro = new ResizeObserver(entries => {
+      for (const e of entries) {
+        const { width, height } = e.contentRect;
+        if (chartRef.current && width > 0 && height > 0) chartRef.current.applyOptions({ width, height });
+      }
+    });
+    ro.observe(container);
+
+    return () => { ro.disconnect(); chart.remove(); chartRef.current = null; candleSeriesRef.current = null; volumeSeriesRef.current = null; ma20Ref.current = null; ma50Ref.current = null; bbUpperRef.current = null; bbLowerRef.current = null; supportLineRef.current = null; resistanceLineRef.current = null; };
+  }, []); // only mount/unmount
+
+  // Update timeScale seconds option when timeframe changes
+  useEffect(() => {
+    chartRef.current?.timeScale().applyOptions({ secondsVisible: ['1m', '5m'].includes(timeframe) });
+  }, [timeframe]);
+
+  // Toggle volume visibility
+  useEffect(() => { volumeSeriesRef.current?.applyOptions({ visible: showVolume }); }, [showVolume]);
 
   useEffect(() => {
     if (!candleSeriesRef.current || candles.length === 0) return;
@@ -268,7 +297,8 @@ export default function TradingChart() {
   }, []);
 
   const searchResults = useMemo(() => makeSearchOptions(searchQuery), [searchQuery]);
-  const isPositive = ohlc.close >= ohlc.open && ohlc.change >= 0;
+  const isUp = ohlc.close >= ohlc.open;       // current candle direction
+  const isGreen = ohlc.change >= 0;            // daily P&L direction
   const selectedLabel = INDEX_NAMES[selectedTicker] || getTickerName(selectedTicker) || selectedTicker;
   const patternSignal = useMemo(() => candles.length >= 3 ? generatePatternSignal(selectedTicker, candles.map(c => ({ open: c.open, high: c.high, low: c.low, close: c.close, volume: c.volume }))) : null, [candles, selectedTicker]);
 
@@ -364,12 +394,12 @@ export default function TradingChart() {
             <span className="text-slate-500 text-[8px] animate-pulse">Loading...</span>
           ) : (
             <>
-              <div className="flex items-center gap-1"><span className="text-slate-500">O</span><span className={isPositive ? 'text-emerald-400' : 'text-red-400'}>{ohlc.open.toFixed(2)}</span></div>
-              <div className="flex items-center gap-1"><span className="text-slate-500">H</span><span className={isPositive ? 'text-emerald-400' : 'text-red-400'}>{ohlc.high.toFixed(2)}</span></div>
-              <div className="flex items-center gap-1"><span className="text-slate-500">L</span><span className={isPositive ? 'text-emerald-400' : 'text-red-400'}>{ohlc.low.toFixed(2)}</span></div>
-              <div className="flex items-center gap-1"><span className="text-slate-500">C</span><span className={`font-bold ${isPositive ? 'text-emerald-400' : 'text-red-400'}`}>{ohlc.close.toFixed(2)}</span></div>
+              <div className="flex items-center gap-1"><span className="text-slate-500">O</span><span className={isUp ? 'text-emerald-400' : 'text-red-400'}>{ohlc.open.toFixed(2)}</span></div>
+              <div className="flex items-center gap-1"><span className="text-slate-500">H</span><span className={isUp ? 'text-emerald-400' : 'text-red-400'}>{ohlc.high.toFixed(2)}</span></div>
+              <div className="flex items-center gap-1"><span className="text-slate-500">L</span><span className={isUp ? 'text-emerald-400' : 'text-red-400'}>{ohlc.low.toFixed(2)}</span></div>
+              <div className="flex items-center gap-1"><span className="text-slate-500">C</span><span className={`font-bold ${isUp ? 'text-emerald-400' : 'text-red-400'}`}>{ohlc.close.toFixed(2)}</span></div>
               <div className="hidden sm:block h-3 w-px bg-slate-700/40" />
-              <div className={`hidden sm:block font-bold ${ohlc.change >= 0 ? 'text-emerald-400' : 'text-red-400'}`}>{ohlc.change >= 0 ? '+' : ''}{ohlc.change.toFixed(2)} ({ohlc.changePercent >= 0 ? '+' : ''}{ohlc.changePercent.toFixed(2)}%)</div>
+              <div className={`hidden sm:block font-bold ${isGreen ? 'text-emerald-400' : 'text-red-400'}`}>{ohlc.change >= 0 ? '+' : ''}{ohlc.change.toFixed(2)} ({ohlc.changePercent >= 0 ? '+' : ''}{ohlc.changePercent.toFixed(2)}%)</div>
               <div className="hidden md:block text-slate-500">Vol: {(ohlc.volume / 1e6).toFixed(2)}M</div>
               {lastUpdated > 0 && (
                 <div className="hidden lg:flex items-center gap-1 text-[7px] text-slate-600">
@@ -382,6 +412,11 @@ export default function TradingChart() {
         </div>
 
         <div className="flex items-center gap-1.5 sm:gap-2">
+          <button onClick={() => setShowVolume(!showVolume)}
+            className={`px-2 py-1 text-[8px] font-mono rounded-lg border transition-all ${showVolume ? 'bg-slate-800/60 text-slate-400 border-slate-700/50' : 'bg-slate-800/30 text-slate-600 border-slate-800'}`}
+            aria-label={`${showVolume ? 'Hide' : 'Show'} volume`}>
+            VOL
+          </button>
           <button onClick={() => setShowAIPanel(!showAIPanel)}
             className={`px-2 py-1 text-[8px] font-mono rounded-lg border transition-all ${showAIPanel ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/30' : 'bg-slate-800/40 text-slate-500 border-slate-700/40'}`}
             aria-label={`${showAIPanel ? 'Hide' : 'Show'} AI analysis panel`}>
@@ -427,6 +462,16 @@ export default function TradingChart() {
       {/* Chart */}
       <div className="flex-1 relative">
         <div ref={chartContainerRef} className="absolute inset-0" />
+
+        {/* Error overlay */}
+        {fetchError && (
+          <div className="absolute inset-0 flex items-center justify-center bg-slate-950/80 backdrop-blur-sm z-20">
+            <div className="text-center">
+              <div className="text-red-400 text-[11px] font-mono mb-1">⚠ {fetchError}</div>
+              <div className="text-slate-500 text-[8px] font-mono">Retrying automatically…</div>
+            </div>
+          </div>
+        )}
 
         {/* S/R levels overlay */}
         {ta && (
