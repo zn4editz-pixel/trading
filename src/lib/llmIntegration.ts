@@ -29,7 +29,7 @@ const explanationCache = new Map<string, { result: LLMExplanation; cachedAt: num
 function getApiConfig(): { key: string; url: string; model: string } | null {
   const key = process.env.OPENAI_API_KEY || process.env.LLM_API_KEY || '';
   const url = process.env.LLM_API_URL || 'https://api.groq.com/openai/v1/chat/completions';
-  const model = process.env.LLM_MODEL || 'llama-3.3-70b-versatile';
+  const model = process.env.LLM_MODEL || 'mixtral-8x7b-32768';
   if (!key) return null;
   return { key, url, model };
 }
@@ -56,10 +56,15 @@ async function callLLM(systemPrompt: string, userPrompt: string, maxTokens = 300
       }),
       signal: AbortSignal.timeout(15000),
     });
-    if (!res.ok) return null;
+    if (!res.ok) {
+      const errText = await res.text().catch(() => '');
+      console.warn(`[LLM] API error ${res.status}: ${errText.slice(0, 200)}`);
+      return null;
+    }
     const data = await res.json();
     return data.choices?.[0]?.message?.content?.trim() || null;
-  } catch {
+  } catch (e) {
+    console.warn(`[LLM] Fetch error: ${e}`);
     return null;
   }
 }

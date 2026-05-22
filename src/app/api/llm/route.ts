@@ -47,7 +47,7 @@ export async function GET() {
   return NextResponse.json({
     configured,
     provider: configured ? (process.env.LLM_API_URL ? 'custom' : 'groq-free') : 'none',
-    model: process.env.LLM_MODEL || 'llama-3.3-70b-versatile',
+    model: process.env.LLM_MODEL || 'mixtral-8x7b-32768',
     url: process.env.LLM_API_URL || 'https://api.groq.com/v1',
   });
 }
