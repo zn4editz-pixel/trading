@@ -80,11 +80,13 @@ export function calculateIndicators(candles: OHLC[]): TAIndicators | null {
   }
   const avgGain = avg(gains.slice(0, rsiPeriod));
   const avgLoss = avg(losses.slice(0, rsiPeriod));
+  let currentAvgGain = avgGain;
+  let currentAvgLoss = avgLoss;
   let rs = avgLoss === 0 ? 100 : avgGain / avgLoss;
   for (let i = rsiPeriod; i < gains.length; i++) {
-    const newAvgGain = (avgGain * (rsiPeriod - 1) + gains[i]) / rsiPeriod;
-    const newAvgLoss = (avgLoss * (rsiPeriod - 1) + losses[i]) / rsiPeriod;
-    rs = newAvgLoss === 0 ? 100 : newAvgGain / newAvgLoss;
+    currentAvgGain = (currentAvgGain * (rsiPeriod - 1) + gains[i]) / rsiPeriod;
+    currentAvgLoss = (currentAvgLoss * (rsiPeriod - 1) + losses[i]) / rsiPeriod;
+    rs = currentAvgLoss === 0 ? 100 : currentAvgGain / currentAvgLoss;
   }
   const rsi = 100 - 100 / (1 + rs);
 
@@ -186,9 +188,9 @@ export function calculateIndicators(candles: OHLC[]): TAIndicators | null {
     rsiValues.push(100 - 100 / (1 + r));
   }
   const recentRsi = rsiValues.slice(-stochPeriod);
-  const minRsi = Math.min(...recentRsi);
-  const maxRsi = Math.max(...recentRsi);
-  const stochRsi = maxRsi === minRsi ? 50 : ((rsiValues[rsiValues.length - 1] - minRsi) / (maxRsi - minRsi)) * 100;
+  const minRsi = recentRsi.length > 0 ? Math.min(...recentRsi) : 30;
+  const maxRsi = recentRsi.length > 0 ? Math.max(...recentRsi) : 70;
+  const stochRsi = recentRsi.length < 2 || maxRsi === minRsi ? 50 : ((rsiValues[rsiValues.length - 1] - minRsi) / (maxRsi - minRsi)) * 100;
 
   // Volume SMA
   const volSma = avg(volumes.slice(-20));
@@ -235,23 +237,41 @@ export function calculateIndicators(candles: OHLC[]): TAIndicators | null {
   };
 }
 
-// --- Market Regime Detection ---
+// --- Market Regime Detection (unified scoring matrix) ---
 export type MarketRegime = 'STRONG_TREND' | 'WEAK_TREND' | 'RANGING' | 'HIGH_VOLATILITY' | 'PANIC' | 'BREAKOUT';
 
 export function detectRegime(ta: TAIndicators): MarketRegime {
   const { adx, rsi, bollinger } = ta;
 
-  if (adx > 35 && Math.abs(rsi - 50) > 25) return 'STRONG_TREND';
-  if (adx > 25) return 'WEAK_TREND';
-  if (bollinger.width > 8) return 'HIGH_VOLATILITY';
-  if (rsi > 80 || rsi < 20) return 'PANIC';
-  if (adx < 20 && bollinger.width < 4) return 'RANGING';
-  if (adx > 30 && bollinger.width > 6) return 'BREAKOUT';
+  // Non-exclusive scoring matrix: each dimension scores 0.0-1.0 independently
+  const trendScore = Math.min(adx / 50, 1);
+  const volScore = Math.min(bollinger.width / 12, 1);
+  const extremeScore = Math.min(Math.abs(rsi - 50) / 30, 1);
+
+  // PANIC override: extreme RSI + high volatility (catches crashes before trend does)
+  if (extremeScore > 0.8 && volScore > 0.5) return 'PANIC';
+  if (extremeScore > 0.9) return 'PANIC';
+
+  // STRONG_TREND
+  if (trendScore > 0.7) return 'STRONG_TREND';
+
+  // BREAKOUT: moderate trend + expanding volatility (checked before WEAK_TREND)
+  if (trendScore > 0.5 && volScore > 0.4) return 'BREAKOUT';
+
+  // WEAK_TREND
+  if (trendScore > 0.5) return 'WEAK_TREND';
+
+  // HIGH_VOLATILITY
+  if (volScore > 0.6) return 'HIGH_VOLATILITY';
+
+  // RANGING
+  if (trendScore < 0.4 && volScore < 0.3 && extremeScore < 0.3) return 'RANGING';
+
   return 'RANGING';
 }
 
 // --- ML-Enhanced Prediction (wraps mlEngine) ---
-import { getModel, trainModel, predictWithRegimeAdaptation, type MLModel, type RegimeType } from '@/lib/mlEngine';
+import { getModel, trainModel, predictWithRegimeAdaptation, type MLModel } from '@/lib/mlEngine';
 
 export function ensureMLModel(ticker: string, candles: OHLC[]): MLModel | null {
   const existing = getModel(ticker);
@@ -269,7 +289,7 @@ export function generateMLPrediction(
 ): PredictionScore {
   // If we have an ML model, use it with regime adaptation
   if (mlModel) {
-    const regime = detectRegime(ta) as RegimeType;
+    const regime = detectRegime(ta);
     const mlResult = predictWithRegimeAdaptation(mlModel, candles, regime);
     if (mlResult && mlResult.direction !== 'NEUTRAL') {
       const months = timeframe ? parseTimeframeMonths(timeframe) : 3;
@@ -289,11 +309,11 @@ export function generateMLPrediction(
         riskLevel: ta.bollinger.width > 8 ? 'HIGH' : ta.bollinger.width > 5 ? 'MEDIUM' : 'LOW',
         trendStrength: parseFloat(ta.adx.toFixed(1)),
         momentumScore: parseFloat((Math.abs(ta.rsi - 50) * 1.5).toFixed(1)),
-        volatilityRisk: parseFloat(Math.min(100, (ta.atr / price) * 100 * 5).toFixed(1)),
+        volatilityRisk: parseFloat((price > 0 ? Math.min(100, (ta.atr / price) * 100 * 5) : 0).toFixed(1)),
         reasoning: [
-          `ML model (${mlResult.modelAccuracy.toFixed(0)}% historical accuracy on ${mlResult.modelSamples} samples)`,
+          `ML model (${mlResult.modelAccuracy?.toFixed(0) ?? '?'}% historical accuracy on ${mlResult.modelSamples ?? '?'} samples)`,
           `Regime-adaptive confidence: ${mlResult.confidence}%`,
-          `Calibrated probability: ${mlResult.probability.toFixed(1)}%`,
+          `Calibrated probability: ${(mlResult.probability ?? 50).toFixed(1)}%`,
           ta.adx > 25 ? `Trend strength confirmed (ADX ${ta.adx.toFixed(0)})` : `Weak trend (ADX ${ta.adx.toFixed(0)})`,
         ],
         regime: regime.replace('_', ' ') as PredictionScore['regime'],
@@ -411,7 +431,7 @@ export function generatePrediction(
   if (stochRsi < 20) { bullishScore += 8; reasoning.push(`StochRSI oversold (${stochRsi.toFixed(0)})`); }
 
   // ATR volatility
-  const volatilityRisk = Math.min(100, (atr / price) * 100 * 5);
+  const volatilityRisk = price > 0 ? Math.min(100, (atr / price) * 100 * 5) : 0;
   if (volatilityRisk > 30) { reasoning.push(`High volatility (ATR ${atr.toFixed(2)}) — wider stops recommended`); }
 
   // Normalize scores
@@ -823,6 +843,8 @@ export function buildCandleHistory(
   currentPrice: number,
   currentVolume: number,
   prevClose: number,
+  sessionHigh?: number,
+  sessionLow?: number,
 ): OHLC[] {
   if (history.length === 0) return [];
 
@@ -830,8 +852,13 @@ export function buildCandleHistory(
   const candles = history.slice(-500);
   const lastCandle = candles[candles.length - 1];
   const todayOpen = lastCandle.close;
-  const todayHigh = Math.max(todayOpen, currentPrice);
-  const todayLow = Math.min(todayOpen, currentPrice);
+  // Use persisted session high/low if available — captures true intraday range
+  const todayHigh = sessionHigh !== undefined
+    ? Math.max(todayOpen, sessionHigh, currentPrice)
+    : Math.max(todayOpen, currentPrice);
+  const todayLow = sessionLow !== undefined
+    ? Math.min(todayOpen, sessionLow, currentPrice)
+    : Math.min(todayOpen, currentPrice);
   candles.push({
     open: todayOpen,
     high: todayHigh,

@@ -1,16 +1,12 @@
 // Market regime classification — real volatility & trend detection
+// Uses the unified detectRegime() from technicalAnalysis as the base,
+// then enriches with directional and volatility metadata.
 
-import type { OHLC, TAIndicators } from './technicalAnalysis';
+import type { OHLC, TAIndicators, MarketRegime } from './technicalAnalysis';
+import { detectRegime } from './technicalAnalysis';
 import type { MarketSession } from './marketSession';
 
-export type RegimeType =
-  | 'HIGH_VOL_BULL'
-  | 'LOW_VOL_BULL'
-  | 'HIGH_VOL_BEAR'
-  | 'LOW_VOL_BEAR'
-  | 'RANGING'
-  | 'BREAKOUT'
-  | 'PANIC';
+export type RegimeType = MarketRegime;
 
 export interface RegimeResult {
   regime: RegimeType;
@@ -23,6 +19,8 @@ export interface RegimeResult {
 }
 
 export function classifyRegime(ta: TAIndicators, candles: OHLC[], session?: MarketSession): RegimeResult {
+  const baseRegime = detectRegime(ta);
+
   const isBullish = ta.rsi > 50 && ta.supertrend.direction === 'up' && ta.macd.histogram > 0;
   const isBearish = ta.rsi < 50 && ta.supertrend.direction === 'down' && ta.macd.histogram < 0;
   const trendDirection: 'BULLISH' | 'BEARISH' | 'NEUTRAL' = isBullish ? 'BULLISH' : isBearish ? 'BEARISH' : 'NEUTRAL';
@@ -32,56 +30,29 @@ export function classifyRegime(ta: TAIndicators, candles: OHLC[], session?: Mark
 
   const volatilityLevel: 'HIGH' | 'MEDIUM' | 'LOW' = atrPct > 2.5 ? 'HIGH' : atrPct > 1.0 ? 'MEDIUM' : 'LOW';
 
-  let regime: RegimeType;
-  let score: number;
-  let description: string;
-  let regimeConfidence: number;
+  const descriptionMap: Record<MarketRegime, string> = {
+    STRONG_TREND: 'Strong trending market — directional conviction high',
+    WEAK_TREND: 'Moderate trend — some directional bias present',
+    RANGING: 'Price consolidating in a range — no clear direction',
+    HIGH_VOLATILITY: 'Elevated volatility — wider stops needed',
+    PANIC: 'Extreme momentum — panic-level move detected',
+    BREAKOUT: 'Potential breakout — expanding volatility with strong trend',
+  };
+  const confidenceMap: Record<MarketRegime, number> = {
+    STRONG_TREND: 75,
+    WEAK_TREND: 65,
+    RANGING: 55,
+    HIGH_VOLATILITY: 60,
+    PANIC: 80,
+    BREAKOUT: 65,
+  };
 
-  if (ta.adx > 35 && (ta.rsi > 75 || ta.rsi < 25)) {
-    regime = 'PANIC';
-    score = 10;
-    description = 'Extreme momentum — panic-level move detected';
-    regimeConfidence = ta.adx > 45 ? 85 : 70;
-  } else if (volatilityLevel === 'HIGH' && trendDirection === 'BULLISH') {
-    regime = 'HIGH_VOL_BULL';
-    score = 80;
-    description = 'Strong bullish trend with elevated volatility — momentum-driven';
-    regimeConfidence = 70;
-  } else if (volatilityLevel === 'HIGH' && trendDirection === 'BEARISH') {
-    regime = 'HIGH_VOL_BEAR';
-    score = 20;
-    description = 'Strong bearish trend with elevated volatility — distribution phase';
-    regimeConfidence = 70;
-  } else if (volatilityLevel === 'LOW' && trendDirection === 'BULLISH') {
-    regime = 'LOW_VOL_BULL';
-    score = 65;
-    description = 'Steady bullish trend with low volatility — accumulation phase';
-    regimeConfidence = 60;
-  } else if (volatilityLevel === 'LOW' && trendDirection === 'BEARISH') {
-    regime = 'LOW_VOL_BEAR';
-    score = 35;
-    description = 'Slow grind lower with low volatility — persistent selling';
-    regimeConfidence = 60;
-  } else if (ta.adx < 20 && ta.bollinger.width < 4) {
-    regime = 'RANGING';
-    score = 50;
-    description = 'Price consolidating in a range — no clear direction';
-    regimeConfidence = 55;
-  } else if (ta.adx > 30 && ta.bollinger.width > 6) {
-    regime = 'BREAKOUT';
-    score = 75;
-    description = 'Potential breakout — expanding volatility with strong trend';
-    regimeConfidence = 65;
-  } else {
-    regime = 'RANGING';
-    score = 50;
-    description = 'Mixed signals — market undecided';
-    regimeConfidence = 40;
-  }
+  let description = descriptionMap[baseRegime] || 'Mixed signals — market undecided';
+  let regimeConfidence = confidenceMap[baseRegime] || 40;
 
   // Apply session modifier
   if (session) {
-    if (session === 'OPENING' && (regime === 'HIGH_VOL_BULL' || regime === 'HIGH_VOL_BEAR')) {
+    if (session === 'OPENING' && (baseRegime === 'HIGH_VOLATILITY' || baseRegime === 'BREAKOUT')) {
       regimeConfidence = Math.min(95, regimeConfidence - 15);
       description += ' (session: opening volatile, confirm with first 30-min close)';
     }
@@ -92,11 +63,11 @@ export function classifyRegime(ta: TAIndicators, candles: OHLC[], session?: Mark
   }
 
   return {
-    regime,
+    regime: baseRegime,
     volatilityLevel,
     trendDirection,
     trendStrength: ta.adx || 0,
-    score,
+    score: baseRegime === 'PANIC' ? 10 : baseRegime === 'STRONG_TREND' ? 85 : baseRegime === 'WEAK_TREND' ? 65 : 50,
     description,
     regimeConfidence,
   };
@@ -104,26 +75,24 @@ export function classifyRegime(ta: TAIndicators, candles: OHLC[], session?: Mark
 
 export function getRegimeWeight(regime: RegimeType): number {
   const weights: Record<RegimeType, number> = {
-    HIGH_VOL_BULL: 1.3,
-    LOW_VOL_BULL: 1.1,
+    STRONG_TREND: 1.2,
+    WEAK_TREND: 1.0,
     RANGING: 0.8,
-    BREAKOUT: 1.4,
+    HIGH_VOLATILITY: 0.7,
     PANIC: 0.5,
-    HIGH_VOL_BEAR: 0.7,
-    LOW_VOL_BEAR: 0.9,
+    BREAKOUT: 1.4,
   };
   return weights[regime] || 1.0;
 }
 
 export function getRegimeRecommendation(regime: RegimeType): string {
   const recs: Record<RegimeType, string> = {
-    HIGH_VOL_BULL: 'Accumulate on dips, use trailing SL',
-    LOW_VOL_BULL: 'Hold existing, add on confirmed breakouts',
+    STRONG_TREND: 'Ride the trend, use trailing stop loss',
+    WEAK_TREND: 'Selective entries, confirm with volume',
     RANGING: 'Sell OTM strangles, avoid directional bets',
-    BREAKOUT: 'Pyramid on confirmation with tight SL',
+    HIGH_VOLATILITY: 'Reduce position size, widen stops',
     PANIC: 'Wait for volume exhaustion before re-entry',
-    HIGH_VOL_BEAR: 'Reduce longs, raise cash allocation',
-    LOW_VOL_BEAR: 'Hedge with puts, avoid bottom-fishing',
+    BREAKOUT: 'Pyramid on confirmation with tight SL',
   };
   return recs[regime] || 'No recommendation';
 }

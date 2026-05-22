@@ -46,7 +46,7 @@ function generateReasoning(score: PredictionScore): { catalyst: string; reasonin
 }
 
 export default function WeeklyPredictions() {
-  const { stocks, connectionStatus, getHistory } = useMarketData();
+  const { stocks, connectionStatus, getHistory, getSessionHL } = useMarketData();
   const weekDates = getNextWeekDates();
   const [allPredictions, setAllPredictions] = useState<Record<string, PredictionScore>>({});
   const lastComputeRef = useRef(0);
@@ -69,7 +69,8 @@ export default function WeeklyPredictions() {
       if (!current || current.price <= 0) continue;
       const hist = getHistory(ticker);
       if (!hist || hist.length < 50) continue;
-      const candles = buildCandleHistory(hist, current.price, current.volume, current.prevClose);
+      const hl = getSessionHL(ticker);
+      const candles = buildCandleHistory(hist, current.price, current.volume, current.prevClose, hl?.high, hl?.low);
       if (candles.length < 50) continue;
       const ta = calculateIndicators(candles);
       if (!ta) continue;

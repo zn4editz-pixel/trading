@@ -91,11 +91,13 @@ export function extractFeatures(candles: OHLC[]): number[][] {
     }
     const avgGain = avg(gains.slice(0, rsiPeriod));
     const avgLoss = avg(losses.slice(0, rsiPeriod));
+    let currentAvgGain = avgGain;
+    let currentAvgLoss = avgLoss;
     let rs = avgLoss === 0 ? 100 : avgGain / avgLoss;
     for (let j = rsiPeriod; j < gains.length; j++) {
-      const nag = (avgGain * (rsiPeriod - 1) + gains[j]) / rsiPeriod;
-      const nal = (avgLoss * (rsiPeriod - 1) + losses[j]) / rsiPeriod;
-      rs = nal === 0 ? 100 : nag / nal;
+      currentAvgGain = (currentAvgGain * (rsiPeriod - 1) + gains[j]) / rsiPeriod;
+      currentAvgLoss = (currentAvgLoss * (rsiPeriod - 1) + losses[j]) / rsiPeriod;
+      rs = currentAvgLoss === 0 ? 100 : currentAvgGain / currentAvgLoss;
     }
     const rsi = 100 - 100 / (1 + rs);
 
@@ -133,7 +135,7 @@ export function extractFeatures(candles: OHLC[]): number[][] {
     const atr = avg(atrSlice);
     const atrRatio = lastClose > 0 ? atr / lastClose : 0;
 
-    // ADX
+    // ADX — time-aligned: upMove[j] ← candle j→j+1, alignedTR[j] ← trueRanges[j+1]
     const adxPeriod = 14;
     const upMove: number[] = [];
     const downMove: number[] = [];
@@ -141,12 +143,12 @@ export function extractFeatures(candles: OHLC[]): number[][] {
       upMove.push(wHighs[j] - wHighs[j - 1]);
       downMove.push(wLows[j - 1] - wLows[j]);
     }
+    const alignedTR = trueRanges.slice(1, len); // same length as upMove, same time alignment
     const dx: number[] = [];
-    const sliceTR = trueRanges.slice(-30);
-    for (let j = 0; j < Math.min(upMove.length, sliceTR.length); j++) {
+    for (let j = 0; j < upMove.length; j++) {
       const plusDM = upMove[j] > downMove[j] && upMove[j] > 0 ? upMove[j] : 0;
       const minusDM = downMove[j] > upMove[j] && downMove[j] > 0 ? downMove[j] : 0;
-      const tr14 = avg(sliceTR.slice(Math.max(0, j - adxPeriod + 1), j + 1));
+      const tr14 = avg(alignedTR.slice(Math.max(0, j - adxPeriod + 1), j + 1));
       if (tr14 === 0) continue;
       const plusDI = 100 * (plusDM / tr14);
       const minusDI = 100 * (minusDM / tr14);
@@ -174,9 +176,14 @@ export function extractFeatures(candles: OHLC[]): number[][] {
       rsiValues.push(100 - 100 / (1 + r));
     }
     const recentRsiVals = rsiValues.slice(-stochPeriod);
-    const minRsi = Math.min(...recentRsiVals);
-    const maxRsi = Math.max(...recentRsiVals);
-    const stochRsi = maxRsi === minRsi ? 50 : ((rsiValues[rsiValues.length - 1] - minRsi) / (maxRsi - minRsi)) * 100;
+    let stochRsi: number;
+    if (recentRsiVals.length === 0) {
+      stochRsi = 50;
+    } else {
+      const minRsi = Math.min(...recentRsiVals);
+      const maxRsi = Math.max(...recentRsiVals);
+      stochRsi = maxRsi === minRsi ? 50 : ((rsiValues[rsiValues.length - 1] - minRsi) / (maxRsi - minRsi)) * 100;
+    }
 
     // Volume ratio
     const recentVol = avg(wVolumes.slice(-5));
@@ -371,11 +378,14 @@ export function walkForwardValidation(
 
     if (trainX.length < 60) continue;
 
-    // Train on training window
-    const weights = fitLogisticRegression(trainX, trainY);
-
-    // Standardize
+    // Standardize training data (match actual training pipeline)
     const { mean, std } = computeStats(trainX);
+    const trainXStd = standardize(trainX, mean, std);
+
+    // Train on standardized training window
+    const weights = fitLogisticRegression(trainXStd, trainY);
+
+    // Standardize test data using the same stats
     const testXStd = standardize(testX, mean, std);
 
     // Evaluate
@@ -444,7 +454,7 @@ export interface MLModel {
 
 const MODEL_STORAGE_KEY = 'opencode_ml_models';
 
-function loadModels(): Record<string, MLModel> {
+export function loadModels(): Record<string, MLModel> {
   try {
     const raw = localStorage.getItem(MODEL_STORAGE_KEY);
     if (raw) return JSON.parse(raw);
@@ -452,7 +462,7 @@ function loadModels(): Record<string, MLModel> {
   return {};
 }
 
-function saveModels(models: Record<string, MLModel>): void {
+export function saveModels(models: Record<string, MLModel>): void {
   try {
     localStorage.setItem(MODEL_STORAGE_KEY, JSON.stringify(models));
   } catch { /* ignore */ }
@@ -462,33 +472,28 @@ export function getModel(ticker: string): MLModel | null {
   return loadModels()[ticker] || null;
 }
 
-export function trainModel(
+export function computeModelParams(
   ticker: string,
   candles: OHLC[],
   forwardDays = 5,
-): MLModel | null {
+): { model: Omit<MLModel, 'trainedAt'>; n: number } | null {
   if (candles.length < 80) return null;
 
   const features = extractFeatures(candles);
   if (features.length < 40) return null;
 
-  // Generate labels: is price higher in `forwardDays` trading days?
   const labels = generateLabels(candles, forwardDays);
   if (labels.length < 40) return null;
 
-  // Align features and labels
   const n = Math.min(features.length, labels.length);
   const trainFeatures = features.slice(0, n);
   const trainLabels = labels.slice(0, n);
 
-  // Standardize
   const { mean, std } = computeStats(trainFeatures);
   const trainStd = standardize(trainFeatures, mean, std);
 
-  // Train
   const weights = fitLogisticRegression(trainStd, trainLabels);
 
-  // Calibrate with Platt scaling
   const rawScores: number[] = [];
   for (const f of trainStd) {
     const z = f.reduce((s, v, j) => s + v * weights[j], 0);
@@ -496,21 +501,33 @@ export function trainModel(
   }
   const { a, b } = plattCalibrate(rawScores, trainLabels);
 
-  // Walk-forward validation
   const wfResult = walkForwardValidation(trainFeatures, trainLabels);
 
-  const model: MLModel = {
-    ticker,
-    weights,
-    mean,
-    std,
-    plattA: a,
-    plattB: b,
-    forwardDays,
-    trainedAt: Date.now(),
-    accuracy: wfResult.accuracy,
-    totalSamples: n,
+  return {
+    model: {
+      ticker,
+      weights,
+      mean,
+      std,
+      plattA: a,
+      plattB: b,
+      forwardDays,
+      accuracy: wfResult.accuracy,
+      totalSamples: n,
+    },
+    n,
   };
+}
+
+export function trainModel(
+  ticker: string,
+  candles: OHLC[],
+  forwardDays = 5,
+): MLModel | null {
+  const result = computeModelParams(ticker, candles, forwardDays);
+  if (!result) return null;
+
+  const model: MLModel = { ...result.model, trainedAt: Date.now() };
 
   const models = loadModels();
   models[ticker] = model;
@@ -539,6 +556,8 @@ export function predictWithModel(
   if (features.length === 0) return null;
 
   const lastFeatures = features[features.length - 1];
+  const expectedDim = Math.min(model.mean.length, model.std.length, model.weights.length);
+  if (lastFeatures.length !== expectedDim) return null;
   const lastStd = lastFeatures.map((v, j) => (v - model.mean[j]) / model.std[j]);
 
   // Raw score (logit)
@@ -568,6 +587,7 @@ export function predictWithModel(
 }
 
 // === Regime-Adaptive Prediction ===
+// Must be kept in sync with technicalAnalysis.ts:MarketRegime
 export type RegimeType = 'STRONG_TREND' | 'WEAK_TREND' | 'RANGING' | 'HIGH_VOLATILITY' | 'PANIC' | 'BREAKOUT';
 
 export function predictWithRegimeAdaptation(

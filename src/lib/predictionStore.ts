@@ -1,3 +1,4 @@
+import { heavyGet, heavySet } from './db';
 import type { AIFullSnapshot } from './ai/types';
 
 export interface TASnapshot {
@@ -16,6 +17,9 @@ export interface FailureAnalysis {
   earningsImpact: boolean;
   institutionalSelling: boolean;
   lowLiquidity: boolean;
+  sentimentReversal?: boolean;
+  fakeBreakout?: boolean;
+  weakTrend?: boolean;
   detail: string;
 }
 
@@ -192,15 +196,15 @@ export function resolvePending(stockPrices: Record<string, { price: number }>): 
     const directionalCorrect = expectedDir === actualDir || expectedDir === 'NEUTRAL';
     const pctChange = ((actualPrice - p.entryPrice) / p.entryPrice) * 100;
     const expectedPct = p.targetPrice > 0 ? ((p.targetPrice - p.entryPrice) / p.entryPrice) * 100 : 0;
-    const deviation = expectedPct !== 0 ? Math.abs((pctChange - expectedPct) / expectedPct) * 100 : Math.abs(pctChange);
+    const deviation = Math.abs(pctChange - expectedPct);
 
     let result: ResolutionResult;
-    if (directionalCorrect && deviation < 50) result = 'CORRECT';
-    else if (directionalCorrect && deviation < 100) result = 'PARTIAL';
+    if (directionalCorrect && deviation < 1.0) result = 'CORRECT';
+    else if (directionalCorrect && deviation < 2.5) result = 'PARTIAL';
     else if (!directionalCorrect) result = 'WRONG';
-    else result = deviation < 100 ? 'PARTIAL' : 'WRONG';
+    else result = deviation < 2.5 ? 'PARTIAL' : 'WRONG';
 
-    const accuracyPct = Math.max(0, 100 - deviation * 0.5);
+    const accuracyPct = Math.max(0, 100 - deviation * 10);
 
     changed = true;
     return {
@@ -226,8 +230,8 @@ export function generateFailureAnalysis(
   const reasons: string[] = [];
   let primaryReason = 'Unexpected market movement';
   let volatilitySpike = false, newsEvent = false, regimeChange = false;
-  let momentumFailure = false; const resistanceRejection = false;
-  const earningsImpact = false; let institutionalSelling = false; const lowLiquidity = false;
+  let momentumFailure = false; let resistanceRejection = false;
+  let earningsImpact = false; let institutionalSelling = false; let lowLiquidity = false;
 
   const absMove = Math.abs(pctChange);
   const expectedMove = pred.targetPrice > 0 ? Math.abs((pred.targetPrice - pred.entryPrice) / pred.entryPrice) * 100 : 2;
@@ -280,6 +284,32 @@ export function generateFailureAnalysis(
       }
     }
   } catch { /* ignore localStorage errors */ }
+
+  // Resistance rejection: price reversed near known resistance level
+  if (pred.fullSnapshot && pred.fullSnapshot.distToResistance < 3 && pred.fullSnapshot.distToResistance > 0) {
+    if ((pctChange < 0 && pred.direction === 'BULLISH') || (pctChange > 0 && pred.direction === 'BEARISH')) {
+      resistanceRejection = true;
+      reasons.push(`Price reversed near resistance (${pred.fullSnapshot.distToResistance.toFixed(1)}% from level)`);
+    }
+  }
+
+  // Earnings impact: check if prediction period overlaps with earnings season (month-end or quarter-end)
+  const predMonth = new Date(pred.createdAt).getMonth();
+  const expiryMonth = new Date(pred.expiryDate).getMonth();
+  if (predMonth !== expiryMonth || [2, 5, 8, 11].includes(expiryMonth)) {
+    earningsImpact = true;
+    if (!reasons.some(r => r.includes('earnings'))) {
+      reasons.push('Prediction spans earnings season — unexpected earnings-driven move possible');
+    }
+  }
+
+  // Low liquidity: check volume ratio from full snapshot
+  if (pred.fullSnapshot && pred.fullSnapshot.volumeRatio < 0.5) {
+    lowLiquidity = true;
+    if (!reasons.some(r => r.includes('volume'))) {
+      reasons.push('Low relative volume — reduced liquidity may have amplified price move');
+    }
+  }
 
   if (reasons.length === 0) {
     if (pctChange > 0) {
@@ -408,11 +438,13 @@ export function computeTrustMetrics(resolved?: StoredPrediction[]): TrustMetrics
   const weakestSectors = sortedSectors.filter(([_, s]) => s.total >= 2).reverse().slice(0, 3).map(([t]) => t);
 
   // Trend: compare recent vs older predictions
+  // Require at least 3 older samples to avoid statistical bias from sparse data
   const recent = resolvedList.filter(p => p.createdAt > Date.now() - 7 * 24 * 60 * 60 * 1000);
   const older = resolvedList.filter(p => p.createdAt <= Date.now() - 7 * 24 * 60 * 60 * 1000);
+  const olderEnough = older.length >= 3;
   const recentAccuracy = recent.length > 0 ? (recent.filter(p => p.result === 'CORRECT' || p.result === 'PARTIAL').length / recent.length) * 100 : 0;
-  const olderAccuracy = older.length > 0 ? (older.filter(p => p.result === 'CORRECT' || p.result === 'PARTIAL').length / older.length) * 100 : 0;
-  const trend: 'IMPROVING' | 'STABLE' | 'DECLINING' = recentAccuracy > olderAccuracy + 10 ? 'IMPROVING' : recentAccuracy < olderAccuracy - 10 ? 'DECLINING' : 'STABLE';
+  const olderAccuracy = olderEnough ? (older.filter(p => p.result === 'CORRECT' || p.result === 'PARTIAL').length / older.length) * 100 : -1;
+  const trend: 'IMPROVING' | 'STABLE' | 'DECLINING' = !olderEnough ? 'STABLE' : recentAccuracy > olderAccuracy + 10 ? 'IMPROVING' : recentAccuracy < olderAccuracy - 10 ? 'DECLINING' : 'STABLE';
 
   // Avg PnL
   const avgPnL = resolvedCount > 0
@@ -444,4 +476,29 @@ export function computeTrustMetrics(resolved?: StoredPrediction[]): TrustMetrics
     trend,
     avgPnL: parseFloat(avgPnL.toFixed(2)),
   };
+}
+
+const ARCHIVE_KEY = 'resolved_predictions_archive';
+
+export async function archiveOldResolvedPredictions(daysOld = 7): Promise<number> {
+  const predictions = load();
+  const cutoff = Date.now() - daysOld * 86400000;
+  const toArchive = predictions.filter(p => p.resolved && p.resolvedAt && p.resolvedAt < cutoff);
+  if (toArchive.length === 0) return 0;
+  const existing = await heavyGet<StoredPrediction[]>(ARCHIVE_KEY);
+  const merged = [...(existing || []), ...toArchive];
+  await heavySet(ARCHIVE_KEY, merged);
+  const remaining = predictions.filter(p => !toArchive.includes(p));
+  save(remaining);
+  return toArchive.length;
+}
+
+export async function getArchivedPredictions(): Promise<StoredPrediction[]> {
+  return (await heavyGet<StoredPrediction[]>(ARCHIVE_KEY)) || [];
+}
+
+export async function getAllPredictionsWithArchive(): Promise<StoredPrediction[]> {
+  const active = load();
+  const archived = await getArchivedPredictions();
+  return [...active, ...archived];
 }

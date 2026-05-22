@@ -172,12 +172,14 @@ export function updateFailurePattern(
   p.totalOccurrences++;
   p.avgConfidenceAtFailure = ((p.avgConfidenceAtFailure * (p.totalOccurrences - 1)) + confidence) / p.totalOccurrences;
   p.avgDeviationAtFailure = ((p.avgDeviationAtFailure * (p.totalOccurrences - 1)) + deviation) / p.totalOccurrences;
-  if (!p.commonIndicators.includes(analysis.regime)) p.commonIndicators = [...new Set([...p.commonIndicators, ...analysis.indicators])].slice(0, 10);
+  const hasIndicators = analysis.indicators.some(i => p.commonIndicators.includes(i));
+  if (!hasIndicators) p.commonIndicators = [...new Set([...p.commonIndicators, ...analysis.indicators])].slice(0, 10);
   if (!p.commonRegimes.includes(analysis.regime)) p.commonRegimes = [...new Set([...p.commonRegimes, analysis.regime])].slice(0, 5);
   if (!p.commonSectors.includes(analysis.ticker)) p.commonSectors = [...new Set([...p.commonSectors, analysis.ticker])].slice(0, 10);
-  // Repeat rate: how often this pattern reoccurs relative to total failures
-  const allFailureKeys = Object.keys(patterns).length || 1;
-  p.repeatRate = (p.totalOccurrences / allFailureKeys) * 100;
+  // Repeat rate: how often this pattern reoccurs relative to other failure patterns
+  // Subtract 1 from key count to exclude the current pattern (already added above)
+  const otherFailureKeys = Math.max(1, Object.keys(patterns).length - 1);
+  p.repeatRate = (p.totalOccurrences / otherFailureKeys) * 100;
   p.lastUpdated = Date.now();
   // Escalate severity based on repeat rate
   if (p.repeatRate > 30) p.severity = 'CRITICAL';
@@ -267,14 +269,9 @@ export async function runAdaptiveLearning(): Promise<{ adjusted: number; newWeig
             else indicatorHits.adx.wrong++;
           }
 
-          // Confidence-based contribution: high confidence by multiple indicators
-          if (row.confidence >= 70) {
-            for (const ind of ['macd', 'bollinger', 'supertrend', 'stochRsi', 'ema', 'volume', 'vwap', 'support', 'resistance']) {
-              if (!indicatorHits[ind]) indicatorHits[ind] = { correct: 0, wrong: 0 };
-              if (wasCorrect) indicatorHits[ind].correct++;
-              else indicatorHits[ind].wrong++;
-            }
-          }
+          // Note: previously blindly credited all indicators when confidence >= 70.
+          // Removed — that was fake data. Only indicators with actual signal evidence
+          // (RSI direction, ADX strength, MACD sign, Supertrend direction) are tracked above.
         }
 
         // Adjust weights: +5% for indicators that helped, -5% for those that misled

@@ -109,7 +109,7 @@ function buildAccuracyTrend(): { period: string; accuracy: number; samples: numb
       accuracy: r.accuracy,
       samples: r.totalPredictions,
     }))
-    .sort((a, b) => a.samples - b.samples);
+    .sort((a, b) => parseInt(a.period) - parseInt(b.period));
 }
 
 function buildConfidenceTrend(): { period: string; avgConfidence: number; accuracy: number; gap: number }[] {

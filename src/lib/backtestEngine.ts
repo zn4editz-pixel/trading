@@ -133,16 +133,16 @@ export function runWalkForwardBacktest(
           } else {
             const lowPct = (entryPrice - bar.low) / entryPrice;
             const highPct = (bar.high - entryPrice) / entryPrice;
-            if (lowPct >= cfg.stopLossPct) {
-              exitPrice = entryPrice * (1 + cfg.stopLossPct);
-              exitIdx = j;
-              exitReason = 'stop_loss';
-              break;
-            }
-            if (highPct >= cfg.takeProfitPct) {
+            if (lowPct >= cfg.takeProfitPct) {
               exitPrice = entryPrice * (1 - cfg.takeProfitPct);
               exitIdx = j;
               exitReason = 'take_profit';
+              break;
+            }
+            if (highPct >= cfg.stopLossPct) {
+              exitPrice = entryPrice * (1 + cfg.stopLossPct);
+              exitIdx = j;
+              exitReason = 'stop_loss';
               break;
             }
           }

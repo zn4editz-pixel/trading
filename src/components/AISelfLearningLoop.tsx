@@ -9,6 +9,8 @@ import { runAdaptiveLearning } from '@/lib/ai/knowledgeBase';
 
 export default function AISelfLearningLoop() {
   const { stocks } = useMarketData();
+  const stocksRef = useRef(stocks);
+  useEffect(() => { stocksRef.current = stocks; }, [stocks]);
   const lastRunRef = useRef(0);
   const runningRef = useRef(false);
 
@@ -22,8 +24,9 @@ export default function AISelfLearningLoop() {
       // Use a non-blocking chain to avoid overlapping runs
       const run = async () => {
         try {
+          const currentStocks = stocksRef.current;
           const stockPrices: Record<string, { price: number }> = {};
-          for (const [ticker, data] of Object.entries(stocks)) {
+          for (const [ticker, data] of Object.entries(currentStocks)) {
             if (data?.price && data.price > 0) stockPrices[ticker] = { price: data.price };
           }
 
@@ -72,7 +75,7 @@ export default function AISelfLearningLoop() {
     }, 30000);
 
     return () => clearInterval(interval);
-  }, [stocks]);
+  }, []);
 
   return null;
 }

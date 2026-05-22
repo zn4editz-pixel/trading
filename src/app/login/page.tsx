@@ -3,8 +3,8 @@ import React, { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { loginWithSupabase, createSessionCookie, logActivity, validateGuestCode } from '@/lib/sessionManager';
 
-const ADMIN_EMAIL = process.env.NEXT_PUBLIC_ADMIN_EMAIL || 'admin@ai-trader.com';
-const ADMIN_PASSWORD = process.env.NEXT_PUBLIC_ADMIN_PASSWORD || 'admin@123';
+const ADMIN_EMAIL = process.env.NEXT_PUBLIC_ADMIN_EMAIL;
+const ADMIN_PASSWORD = process.env.NEXT_PUBLIC_ADMIN_PASSWORD;
 
 export default function LoginPage() {
   const [email, setEmail] = useState('');
@@ -24,6 +24,12 @@ export default function LoginPage() {
     e.preventDefault();
     setLoading(true);
     setErr(null);
+
+    if (!ADMIN_EMAIL || !ADMIN_PASSWORD) {
+      setErr('Authentication is not configured. Set ADMIN_EMAIL and ADMIN_PASSWORD in your environment.');
+      setLoading(false);
+      return;
+    }
 
     if (email !== ADMIN_EMAIL || password !== ADMIN_PASSWORD) {
       setErr('Access denied. Only the master administrator can enter.');

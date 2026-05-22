@@ -205,12 +205,12 @@ export default function LearningProgress() {
           {sortedYears.length > 0 && (
             <div>
               <div className="text-[8px] font-bold text-slate-500 uppercase tracking-wider mb-2 font-mono">Yearly Accuracy</div>
-              <div className="flex gap-3">
+              <div className="flex flex-wrap gap-3">
                 {sortedYears.map(year => {
                   const g = yearly[year];
                   const isLatest = year === sortedYears[sortedYears.length - 1];
                   return (
-                    <div key={year} className={`flex-1 bg-slate-950/50 rounded-lg p-2 text-center border ${isLatest ? 'border-emerald-800/40' : 'border-slate-800/40'}`}>
+                    <div key={year} className={`flex-1 min-w-[100px] bg-slate-950/50 rounded-lg p-2 text-center border ${isLatest ? 'border-emerald-800/40' : 'border-slate-800/40'}`}>
                       <div className="text-[7px] font-mono text-slate-500">{year}</div>
                       <div className={`text-[14px] font-bold font-mono ${g.pct >= 60 ? 'text-emerald-400' : g.pct >= 40 ? 'text-yellow-400' : 'text-red-400'}`}>{g.pct}%</div>
                       <div className="text-[7px] font-mono text-slate-600">{g.total} preds</div>

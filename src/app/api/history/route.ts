@@ -16,7 +16,7 @@ export async function GET(request: Request) {
     const now = new Date();
     const interval = searchParams.get('interval') || '1d';
 
-    const periodMap: Record<string, number> = { '1d': 2, '1wk': 5, '1mo': 10 };
+    const periodMap: Record<string, number> = { '1m': 0.02, '5m': 0.05, '15m': 0.1, '1h': 0.5, '4h': 1, '1d': 2, '1wk': 5, '1mo': 10 };
     const yearsBack = periodMap[interval] || 2;
     const period1 = new Date(now);
     period1.setFullYear(period1.getFullYear() - yearsBack);

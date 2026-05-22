@@ -81,18 +81,19 @@ export default function LiveMarketPrices() {
 
       <div className="border border-slate-800 bg-slate-900/20 rounded-2xl backdrop-blur-sm overflow-hidden">
         <div className="overflow-x-auto custom-scrollbar">
-        <div className="min-w-[700px]">
-        <div className="grid grid-cols-12 gap-1 sm:gap-2 px-2 sm:px-4 py-2 sm:py-2.5 text-[7px] sm:text-[8px] font-bold text-slate-600 uppercase tracking-wider font-mono border-b border-slate-800/50 bg-slate-950/80 backdrop-blur-sm sticky top-0 z-10">
+        <div className="min-w-[400px] sm:min-w-0">
+        {/* Header row — responsive column visibility */}
+        <div className="grid grid-cols-6 sm:grid-cols-10 lg:grid-cols-12 gap-1 sm:gap-2 px-2 sm:px-4 py-2 sm:py-2.5 text-[7px] sm:text-[8px] font-bold text-slate-600 uppercase tracking-wider font-mono border-b border-slate-800/50 bg-slate-950/80 backdrop-blur-sm sticky top-0 z-10">
           <span className="col-span-1">Ticker</span>
-          <span className="col-span-2">Name</span>
+          <span className="col-span-2 hidden sm:block">Name</span>
           <span className="col-span-1 text-right">Price</span>
           <span className="col-span-1 text-right">Change</span>
           <span className="col-span-1 text-right">%</span>
-          <span className="col-span-1 text-right">Bid</span>
-          <span className="col-span-1 text-right">Ask</span>
-          <span className="col-span-1 text-right">Range</span>
-          <span className="col-span-1 text-right">Vol</span>
-          <span className="col-span-1 text-right">P/E</span>
+          <span className="col-span-1 text-right hidden lg:block">Bid</span>
+          <span className="col-span-1 text-right hidden lg:block">Ask</span>
+          <span className="col-span-1 text-right hidden sm:block">Range</span>
+          <span className="col-span-1 text-right hidden lg:block">Vol</span>
+          <span className="col-span-1 text-right hidden lg:block">P/E</span>
         </div>
 
         <div className="max-h-[600px] overflow-y-auto custom-scrollbar">
@@ -101,36 +102,45 @@ export default function LiveMarketPrices() {
             const posFromLow = ((s.price - s.low) / dayRange) * 100;
             const currency = market === 'INDIAN' ? '₹' : '$';
             return (
-              <div key={ticker} className={`grid grid-cols-12 gap-2 px-4 py-2.5 text-[10px] font-mono items-center hover:bg-slate-800/20 border-b border-slate-800/20 ${
+              <div key={ticker} className={`grid grid-cols-6 sm:grid-cols-10 lg:grid-cols-12 gap-1 sm:gap-2 px-2 sm:px-4 py-2 sm:py-2.5 text-[8px] sm:text-[10px] font-mono items-center hover:bg-slate-800/20 border-b border-slate-800/20 ${
                 s.change >= 0 ? 'bg-emerald-950/5' : 'bg-red-950/5'
               }`}>
-                <div className="col-span-1 font-bold text-white flex items-center gap-1">
-                  {market === 'INDIAN' ? '🇮🇳' : '🇺🇸'}
+                <div className="col-span-1 font-bold text-white flex items-center gap-1 truncate" title={ticker}>
+                  <span className="hidden sm:inline">{market === 'INDIAN' ? '🇮🇳' : '🇺🇸'}</span>
                   {ticker}
                 </div>
-                <div className="col-span-2 text-slate-400 truncate" title={s.name}>{s.name}</div>
-                <div className="col-span-1 text-right font-bold text-white">{currency}{s.price.toFixed(2)}</div>
+                <div className="col-span-2 hidden sm:block text-slate-400 truncate text-[7px] sm:text-[9px]" title={s.name}>{s.name}</div>
+                <div className="col-span-1 text-right font-bold text-white text-[9px] sm:text-[11px]">{currency}{s.price.toFixed(2)}</div>
                 <div className={`col-span-1 text-right font-bold ${s.change >= 0 ? 'text-emerald-400' : 'text-red-400'}`}>
                   {s.change >= 0 ? '+' : ''}{s.change.toFixed(2)}
                 </div>
                 <div className={`col-span-1 text-right font-bold ${s.changePercent >= 0 ? 'text-emerald-400' : 'text-red-400'}`}>
                   {s.changePercent >= 0 ? '+' : ''}{s.changePercent.toFixed(2)}%
                 </div>
-                <div className="col-span-1 text-right text-slate-500">{currency}{s.bid.toFixed(2)}</div>
-                <div className="col-span-1 text-right text-slate-500">{currency}{s.ask.toFixed(2)}</div>
-                <div className="col-span-1 text-right text-slate-500">
-                  <div className="text-[8px]">{currency}{s.low.toFixed(1)}-{currency}{s.high.toFixed(1)}</div>
-                  <div className="w-full bg-slate-800 rounded-full h-1 mt-0.5">
+                <div className="col-span-1 text-right text-slate-500 hidden lg:block">{currency}{s.bid.toFixed(2)}</div>
+                <div className="col-span-1 text-right text-slate-500 hidden lg:block">{currency}{s.ask.toFixed(2)}</div>
+                <div className="col-span-1 text-right text-slate-500 hidden sm:block">
+                  <div className="text-[7px] sm:text-[8px]">{currency}{s.low.toFixed(1)}-{currency}{s.high.toFixed(1)}</div>
+                  <div className="w-full bg-slate-800 rounded-full h-1 mt-0.5 hidden sm:block">
                     <div className={`h-1 rounded-full ${s.change >= 0 ? 'bg-emerald-500' : 'bg-red-500'}`} style={{ width: `${Math.min(100, Math.max(0, posFromLow))}%` }} />
                   </div>
                 </div>
-                <div className="col-span-1 text-right text-slate-500 text-[9px]">{s.volume.toLocaleString()}</div>
-                <div className="col-span-1 text-right text-slate-500 text-[9px]">{s.pe ? s.pe.toFixed(1) : '—'}</div>
+                <div className="col-span-1 text-right text-slate-500 text-[8px] hidden lg:block">{s.volume.toLocaleString()}</div>
+                <div className="col-span-1 text-right text-slate-500 text-[8px] hidden lg:block">{s.pe ? s.pe.toFixed(1) : '—'}</div>
               </div>
             );
           })}
           {count === 0 && (
-            <div className="text-center text-[10px] text-slate-500 py-12 font-mono">Fetching real market data…</div>
+            <div className="text-center py-12 font-mono">
+              <div className="text-[10px] text-slate-500">
+                {connectionStatus === 'disconnected'
+                  ? '⚠️ Market data unavailable — no connection'
+                  : 'Fetching real market data…'}
+              </div>
+              {connectionStatus === 'disconnected' && (
+                <div className="text-[8px] text-slate-700 mt-2">Data will resume automatically when connection is restored</div>
+              )}
+            </div>
           )}
         </div>
         </div>

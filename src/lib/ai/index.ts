@@ -64,14 +64,14 @@ export function enhancePredictionMemory(
       earningsImpact: pred.failureAnalysis.earningsImpact,
       institutionalSelling: pred.failureAnalysis.institutionalSelling,
       lowLiquidity: pred.failureAnalysis.lowLiquidity,
-      sentimentReversal: false,
-      fakeBreakout: false,
-      weakTrend: false,
+      sentimentReversal: pred.failureAnalysis.sentimentReversal ?? false,
+      fakeBreakout: pred.failureAnalysis.fakeBreakout ?? false,
+      weakTrend: pred.failureAnalysis.weakTrend ?? false,
       detail: pred.failureAnalysis.detail,
     } : undefined,
-    selfAnalysis: undefined,
-    strongestIndicators: [],
-    conflictingIndicators: [],
+    selfAnalysis: pred.selfAnalysis as SelfAnalysisReport | undefined,
+    strongestIndicators: pred.strongestIndicators || [],
+    conflictingIndicators: pred.conflictingIndicators || [],
   };
 }
 

@@ -118,7 +118,7 @@ export function computeTripleBarrier(
   return { profitTake, stopLoss, timeLimit: 0, label, touched };
 }
 
-export function computeVolatilityFeatures(closes: number[], atr: number, currentClose: number): VolatilityFeatures {
+export function computeVolatilityFeatures(closes: number[], atr: number, currentClose: number, high?: number, low?: number): VolatilityFeatures {
   const returns = computeLogReturns(closes);
   const recentVol = returns.length > 0
     ? Math.sqrt(returns.reduce((s, r) => s + r * r, 0) / returns.length) * Math.sqrt(252) * 100
@@ -141,7 +141,7 @@ export function computeVolatilityFeatures(closes: number[], atr: number, current
     currentVolatility: recentVol,
     volatilityZScore: volZScore,
     atrPercent: currentClose > 0 ? (atr / currentClose) * 100 : 0,
-    highLowRangePercent: currentClose > 0 ? 0 : 0,
+    highLowRangePercent: currentClose > 0 && high !== undefined && low !== undefined ? ((high - low) / currentClose) * 100 : 0,
   };
 }
 

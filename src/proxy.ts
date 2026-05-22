@@ -3,6 +3,7 @@ import { NextResponse, type NextRequest } from 'next/server';
 export async function proxy(request: NextRequest) {
   const isDashboard = request.nextUrl.pathname.startsWith('/dashboard') || request.nextUrl.pathname.startsWith('/chart');
   const isLogin = request.nextUrl.pathname === '/login';
+  const isApiSync = request.nextUrl.pathname.startsWith('/api/sync');
   const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const isDemoMode = process.env.NEXT_PUBLIC_DEMO_MODE === 'true';
   const validUrl = supabaseUrl && supabaseUrl.startsWith('http') && supabaseUrl !== 'https://supabase.co';
@@ -39,9 +40,12 @@ export async function proxy(request: NextRequest) {
     } catch { /* fallback to cookie auth */ }
   }
 
+  if (isApiSync && !authenticated) {
+    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  }
   if (isDashboard && !authenticated) return NextResponse.redirect(new URL('/login', request.url));
   if (isLogin && authenticated) return NextResponse.redirect(new URL('/dashboard', request.url));
   return NextResponse.next();
 }
 
-export const config = { matcher: ['/dashboard/:path*', '/chart/:path*', '/login'] };
+export const config = { matcher: ['/dashboard/:path*', '/chart/:path*', '/login', '/api/sync'] };

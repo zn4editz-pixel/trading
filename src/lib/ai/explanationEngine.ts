@@ -56,8 +56,9 @@ export function generateExplanation(
 
     // ADX (trend strength)
     if (s.adx > 30) {
-      const trendNote = direction === 'BULLISH' ? 'confirming trend strength' : 'but trend may be unreliable';
-      bullishFactors.push(`ADX at ${s.adx.toFixed(0)} — strong trend, ${trendNote}`);
+      const trendNote = direction === 'BULLISH' ? 'confirming trend strength' : 'confirming downtrend strength';
+      if (direction === 'BULLISH') bullishFactors.push(`ADX at ${s.adx.toFixed(0)} — strong trend, ${trendNote}`);
+      else bearishFactors.push(`ADX at ${s.adx.toFixed(0)} — strong trend, ${trendNote}`);
       contributions.push({ name: 'ADX', contribution: s.adx > 35 ? 10 : 7, signal: direction === 'BULLISH' ? 'BULLISH' : 'BEARISH' });
     } else if (s.adx < 20) {
       bearishFactors.push(`ADX at ${s.adx.toFixed(0)} — weak trend, ranging conditions`);
@@ -70,7 +71,8 @@ export function generateExplanation(
     if (s.bollingerWidth < 4) {
       const bbNote = direction === 'BULLISH' ? 'squeeze may resolve upward' : 'squeeze may resolve downward';
       contributions.push({ name: 'Bollinger', contribution: 7, signal: direction === 'BULLISH' ? 'BULLISH' : 'BEARISH' });
-      bullishFactors.push(`Bollinger squeeze (width ${s.bollingerWidth.toFixed(1)}) — ${bbNote}`);
+      if (direction === 'BULLISH') bullishFactors.push(`Bollinger squeeze (width ${s.bollingerWidth.toFixed(1)}) — ${bbNote}`);
+      else bearishFactors.push(`Bollinger squeeze (width ${s.bollingerWidth.toFixed(1)}) — ${bbNote}`);
     }
 
     // Supertrend

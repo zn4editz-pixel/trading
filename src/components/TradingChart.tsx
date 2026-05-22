@@ -11,8 +11,14 @@ interface StockOption { ticker: string; label: string; isIndex: boolean; }
 
 const INDEX_OPTIONS: StockOption[] = INDEX_SYMBOLS.map(s => ({ ticker: s, label: INDEX_NAMES[s] || s, isIndex: true }));
 const STOCK_OPTIONS: StockOption[] = ALL_TICKERS.map(t => ({ ticker: t, label: `${t} — ${getTickerName(t)}`, isIndex: false }));
-const TIMEFRAMES = ['1d', '1wk', '1mo'] as const;
+const TIMEFRAMES = ['1m', '5m', '15m', '1h', '4h', '1d', '1wk', '1mo'] as const;
 type Timeframe = typeof TIMEFRAMES[number];
+
+const TIMEFRAME_GROUPS = [
+  { label: 'Min', items: ['1m', '5m', '15m'] as Timeframe[] },
+  { label: 'Hr', items: ['1h', '4h'] as Timeframe[] },
+  { label: 'Day', items: ['1d', '1wk', '1mo'] as Timeframe[] },
+];
 
 function makeSearchOptions(query: string): StockOption[] {
   const q = query.toUpperCase();
@@ -98,25 +104,27 @@ export default function TradingChart() {
     return { time: last.time, open: quoteData.open || last.close, high: Math.max(quoteData.high || last.high, quoteData.price), low: Math.min(quoteData.low || last.low, quoteData.price), close: quoteData.price, volume: quoteData.volume || last.volume };
   }, [candles, quoteData]);
 
-  // Fetch history with timeframe — side effect only
+  // Fetch history with timeframe
   useEffect(() => {
-    queueMicrotask(() => { setCandles([]); });
-    const hist = getHistory(selectedTicker);
-    if (hist && hist.length >= 5 && timeframe === '1d') {
-      queueMicrotask(() => { setCandles(toChartCandles(hist)); });
-      return;
+    let cancelled = false;
+    const clear = () => { cancelled = true; };
+    setTimeout(() => { if (!cancelled) setCandles([]); }, 0);
+    const isIntraday = ['1m', '5m', '15m', '1h', '4h'].includes(timeframe);
+    if (!isIntraday) {
+      const hist = getHistory(selectedTicker);
+      if (hist && hist.length >= 5 && timeframe === '1d') {
+        setCandles(toChartCandles(hist));
+        return clear;
+      }
     }
-    queueMicrotask(() => { setHistoryLoading(true); });
+    setHistoryLoading(true);
     const yahooSym = selectedTicker.startsWith('^') ? selectedTicker : `${selectedTicker}.NS`;
     fetch(`/api/history?symbol=${encodeURIComponent(yahooSym)}&interval=${timeframe}`)
       .then(r => r.json())
-      .then(data => {
-        if (data.candles && data.candles.length >= 5) {
-          setCandles(toChartCandles(data.candles));
-        }
-      })
+      .then(data => { if (!cancelled && data.candles && data.candles.length >= 5) { setCandles(toChartCandles(data.candles)); } })
       .catch(() => {})
-      .finally(() => setHistoryLoading(false));
+      .finally(() => { if (!cancelled) setHistoryLoading(false); });
+    return clear;
   }, [getHistory, selectedTicker, timeframe]);
 
   useEffect(() => {
@@ -128,7 +136,19 @@ export default function TradingChart() {
       grid: { vertLines: { color: '#1a2030', style: 2 }, horzLines: { color: '#1a2030', style: 2 } },
       crosshair: { mode: CrosshairMode.Magnet, vertLine: { color: '#3b82f6', width: 1, style: 2, labelBackgroundColor: '#1e293b' }, horzLine: { color: '#3b82f6', width: 1, style: 2, labelBackgroundColor: '#1e293b' } },
       rightPriceScale: { borderColor: '#1e293b', scaleMargins: { top: 0.05, bottom: 0.25 }, textColor: '#6b7280', entireTextOnly: true },
-      timeScale: { borderColor: '#1e293b', timeVisible: true, secondsVisible: false, tickMarkFormatter: (time: number) => new Date(time * 1000).toLocaleDateString('en-IN', { day: '2-digit', month: '2-digit' }) },
+      timeScale: {
+        borderColor: '#1e293b',
+        timeVisible: true,
+        secondsVisible: ['1m', '5m'].includes(timeframe),
+        tickMarkFormatter: (time: number) => {
+          const d = new Date(time * 1000);
+          const isIntraday = ['1m', '5m', '15m', '1h', '4h'].includes(timeframe);
+          if (isIntraday) {
+            return d.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' });
+          }
+          return d.toLocaleDateString('en-IN', { day: '2-digit', month: '2-digit' });
+        },
+      },
     });
     candleSeriesRef.current = chart.addSeries(CandlestickSeries, { upColor: '#22c55e', downColor: '#ef4444', borderDownColor: '#ef4444', borderUpColor: '#22c55e', wickDownColor: '#ef4444', wickUpColor: '#22c55e', priceFormat: { type: 'price', precision: 2, minMove: 0.05 } });
     volumeSeriesRef.current = chart.addSeries(HistogramSeries, { color: '#22c55e33', priceFormat: { type: 'volume' }, priceScaleId: 'volume' });
@@ -143,7 +163,7 @@ export default function TradingChart() {
     const handleResize = () => { if (chartContainerRef.current && chartRef.current) chartRef.current.applyOptions({ width: chartContainerRef.current.clientWidth, height: chartContainerRef.current.clientHeight }); };
     window.addEventListener('resize', handleResize);
     return () => { window.removeEventListener('resize', handleResize); chart.remove(); chartRef.current = null; };
-  }, [selectedTicker]);
+  }, [selectedTicker, timeframe]);
 
   useEffect(() => {
     if (!candleSeriesRef.current || candles.length === 0) return;
@@ -252,7 +272,8 @@ export default function TradingChart() {
                     <div className="flex items-center gap-2">
                       <span className="text-[8px] text-slate-600">{s.isIndex ? 'INDEX' : (INTERNATIONAL_TICKERS.includes(s.ticker) ? 'US' : 'NSE')}</span>
                       <button onClick={e => { e.stopPropagation(); toggleWatchlist(s.ticker); }}
-                        className={`text-[10px] ${watchlist.includes(s.ticker) ? 'text-yellow-400' : 'text-slate-700 hover:text-slate-500'}`}>
+                        className={`text-[10px] ${watchlist.includes(s.ticker) ? 'text-yellow-400' : 'text-slate-700 hover:text-slate-500'}`}
+                        aria-label={`${watchlist.includes(s.ticker) ? 'Remove from' : 'Add to'} watchlist`}>
                         {watchlist.includes(s.ticker) ? '★' : '☆'}
                       </button>
                     </div>
@@ -264,17 +285,26 @@ export default function TradingChart() {
 
           {/* Watchlist button */}
           <button onClick={() => setShowWatchlist(!showWatchlist)}
-            className="relative px-1.5 sm:px-2 py-1 sm:py-1.5 text-[9px] sm:text-[10px] font-mono rounded-lg bg-slate-800/60 border border-slate-700/60 text-slate-400 hover:text-yellow-400 hover:border-yellow-500/40 transition-all">
+            className="relative px-1.5 sm:px-2 py-1 sm:py-1.5 text-[9px] sm:text-[10px] font-mono rounded-lg bg-slate-800/60 border border-slate-700/60 text-slate-400 hover:text-yellow-400 hover:border-yellow-500/40 transition-all"
+            aria-label={`${showWatchlist ? 'Hide' : 'Show'} watchlist (${watchlist.length} items)`}>
             ★ <span className="text-[7px] sm:text-[8px]">{watchlist.length}</span>
           </button>
 
-          {/* Timeframe selector */}
-          <div className="flex bg-slate-800/60 border border-slate-700/60 rounded-lg p-0.5">
-            {TIMEFRAMES.map(tf => (
-              <button key={tf} onClick={() => setTimeframe(tf)}
-                className={`px-1.5 sm:px-2 py-0.5 sm:py-1 text-[8px] sm:text-[9px] font-bold font-mono rounded-md transition-all ${timeframe === tf ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30' : 'text-slate-500 hover:text-white'}`}>
-                {tf.toUpperCase()}
-              </button>
+          {/* Timeframe selector — professional grouped intervals */}
+          <div className="flex bg-slate-800/60 border border-slate-700/60 rounded-lg p-0.5 divide-x divide-slate-700/40">
+            {TIMEFRAME_GROUPS.map((group, gi) => (
+              <div key={group.label} className="flex items-center gap-0.5 px-0.5">
+                {group.items.map(tf => (
+                  <button key={tf} onClick={() => setTimeframe(tf)}
+                    className={`px-1 sm:px-1.5 py-0.5 sm:py-1 text-[7px] sm:text-[9px] font-bold font-mono rounded-md transition-all ${
+                      timeframe === tf
+                        ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30'
+                        : 'text-slate-500 hover:text-white hover:bg-slate-700/40'
+                    }`}>
+                    {tf.toUpperCase()}
+                  </button>
+                ))}
+              </div>
             ))}
           </div>
 
@@ -303,7 +333,8 @@ export default function TradingChart() {
 
         <div className="flex items-center gap-1.5 sm:gap-2">
           <button onClick={() => setShowAIPanel(!showAIPanel)}
-            className={`px-2 py-1 text-[8px] font-mono rounded-lg border transition-all ${showAIPanel ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/30' : 'bg-slate-800/40 text-slate-500 border-slate-700/40'}`}>
+            className={`px-2 py-1 text-[8px] font-mono rounded-lg border transition-all ${showAIPanel ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/30' : 'bg-slate-800/40 text-slate-500 border-slate-700/40'}`}
+            aria-label={`${showAIPanel ? 'Hide' : 'Show'} AI analysis panel`}>
             {showAIPanel ? '🧠 AI' : '🤖 AI'}
           </button>
           {ta && (

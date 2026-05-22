@@ -58,7 +58,7 @@ export function learnFromResult(
 
   // Learn from regime outcome
   updateRegimeRecord(
-    pred.regime, wasCorrect, pred.confidence, pred.deviationPercent || 0,
+    pred.regime, wasCorrect, pred.confidence, pred.deviationPercent ?? 0,
     selfAnalysis.indicatorsHelped, pred.expectedVolatility, pred.sentimentScore,
   );
 
@@ -72,7 +72,7 @@ export function learnFromResult(
         ticker: pred.ticker,
       },
       pred.confidence,
-      pred.deviationPercent || 50,
+      pred.deviationPercent ?? 50,
     );
   }
 
@@ -137,9 +137,10 @@ function updateKnowledgeSnapshotStatic(pred: AIMemoryPrediction, wasCorrect: boo
 
   const report = computeCalibrationReport();
   snapshot.calibrationQuality = report.quality;
-  snapshot.overallAccuracy = pred.accuracyPercent || 0;
+  snapshot.overallAccuracy = pred.accuracyPercent ?? 0;
+  const prevReport = snapshot.lastReportGenerated || Date.now();
   snapshot.lastReportGenerated = Date.now();
-  snapshot.daysActive = Math.max(1, Math.ceil((Date.now() - snapshot.lastReportGenerated + 86400000) / 86400000));
+  snapshot.daysActive = Math.max(1, Math.ceil((Date.now() - prevReport) / 86400000));
 
   saveKnowledgeSnapshot(snapshot);
 }

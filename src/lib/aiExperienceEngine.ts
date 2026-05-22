@@ -1,6 +1,7 @@
 // Auto-learning experience engine — learns from every prediction outcome
 // No fake data: all experience comes from real resolved predictions
 
+import { heavyGet, heavySet } from './db';
 import { getResolvedPredictions, getAllPredictions, addPrediction, type StoredPrediction } from './predictionStore';
 import { runAILearningOnResolved } from './aiLearningIntegration';
 import { isSupabaseActive } from './dataSync';
@@ -79,11 +80,22 @@ function loadRecords(): ExperienceRecord[] {
 
 function saveRecords(records: ExperienceRecord[]) {
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(records.slice(-MAX_RECORDS)));
+    const sliced = records.slice(-MAX_RECORDS);
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(sliced));
+    heavySet(STORAGE_KEY, sliced).catch(() => {});
   } catch { /* ignore */ }
   // Archive to Supabase (async, fire-and-forget)
   const newRecords = records.slice(-MAX_RECORDS);
   pushRecordsToCloud(newRecords);
+}
+
+export async function hydrateExperienceFromDB(): Promise<void> {
+  try {
+    const stored = await heavyGet<ExperienceRecord[]>(STORAGE_KEY);
+    if (stored && stored.length > 0) {
+      try { localStorage.setItem(STORAGE_KEY, JSON.stringify(stored)); } catch { /* ignore */ }
+    }
+  } catch { /* fallback to localStorage */ }
 }
 
 async function pushRecordsToCloud(records: ExperienceRecord[]): Promise<void> {
@@ -277,6 +289,7 @@ export function findSimilarSetups(
   currentRegime: string,
   currentSession: string,
   currentDayOfWeek: number,
+  currentDirection?: 'BULLISH' | 'BEARISH' | 'NEUTRAL',
 ): PatternMatch[] {
   const records = loadRecords().filter(r => r.ticker === ticker);
 
@@ -284,16 +297,22 @@ export function findSimilarSetups(
 
   const matches: PatternMatch[] = [];
 
-  // Pattern 1: Similar RSI range
+  // Helper: match records by direction
+  const dirFilter = currentDirection
+    ? (r: ExperienceRecord) => r.direction === currentDirection
+    : (_r: ExperienceRecord) => true;
+
+  // Pattern 1: Similar RSI range + same regime + same direction
   const rsiRange = records.filter(r =>
     Math.abs(r.rsi - currentRsi) <= 10 &&
-    r.regime === currentRegime
+    r.regime === currentRegime &&
+    dirFilter(r)
   );
   if (rsiRange.length >= 2) {
     const correct = rsiRange.filter(r => r.result === 'CORRECT');
     const accuracy = (correct.length / rsiRange.length) * 100;
     matches.push({
-      pattern: `RSI ${currentRsi.toFixed(0)} in ${currentRegime}`,
+      pattern: `RSI ${currentRsi.toFixed(0)} in ${currentRegime} (${currentDirection || 'any'})`,
       similarity: 85,
       pastOutcomes: [
         { result: 'Correct', count: correct.length, accuracy },
@@ -305,13 +324,16 @@ export function findSimilarSetups(
     });
   }
 
-  // Pattern 2: Same day-of-week + direction
-  const dayRecords = records.filter(r => r.dayOfWeek === currentDayOfWeek);
+  // Pattern 2: Same day-of-week + same direction
+  const dayRecords = records.filter(r =>
+    r.dayOfWeek === currentDayOfWeek &&
+    dirFilter(r)
+  );
   if (dayRecords.length >= 2) {
     const correct = dayRecords.filter(r => r.result === 'CORRECT');
     const accuracy = (correct.length / dayRecords.length) * 100;
     matches.push({
-      pattern: `${['Sun','Mon','Tue','Wed','Thu','Fri','Sat'][currentDayOfWeek]} history`,
+      pattern: `${['Sun','Mon','Tue','Wed','Thu','Fri','Sat'][currentDayOfWeek]} history (${currentDirection || 'any'})`,
       similarity: 70,
       pastOutcomes: [
         { result: 'Correct', count: correct.length, accuracy },
@@ -323,13 +345,16 @@ export function findSimilarSetups(
     });
   }
 
-  // Pattern 3: Same session
-  const sessionRecords = records.filter(r => r.sessionLabel === currentSession);
+  // Pattern 3: Same session + same direction
+  const sessionRecords = records.filter(r =>
+    r.sessionLabel === currentSession &&
+    dirFilter(r)
+  );
   if (sessionRecords.length >= 2) {
     const correct = sessionRecords.filter(r => r.result === 'CORRECT');
     const accuracy = (correct.length / sessionRecords.length) * 100;
     matches.push({
-      pattern: `${currentSession} session performance`,
+      pattern: `${currentSession} session (${currentDirection || 'any'})`,
       similarity: 65,
       pastOutcomes: [
         { result: 'Correct', count: correct.length, accuracy },
@@ -341,16 +366,16 @@ export function findSimilarSetups(
     });
   }
 
-  // Pattern 4: Similar ADX range
+  // Pattern 4: Similar ADX range + same direction
   const adxRecords = records.filter(r =>
     Math.abs(r.adx - currentAdx) <= 10 &&
-    r.direction === (currentMacdHist > 0 ? 'BULLISH' : 'BEARISH')
+    r.direction === (currentDirection || (currentMacdHist > 0 ? 'BULLISH' : 'BEARISH'))
   );
   if (adxRecords.length >= 2) {
     const correct = adxRecords.filter(r => r.result === 'CORRECT');
     const accuracy = (correct.length / adxRecords.length) * 100;
     matches.push({
-      pattern: `ADX ${currentAdx.toFixed(0)} trend strength`,
+      pattern: `ADX ${currentAdx.toFixed(0)} (${currentDirection || 'any'})`,
       similarity: 75,
       pastOutcomes: [
         { result: 'Correct', count: correct.length, accuracy },
@@ -372,11 +397,18 @@ export function getExperienceAdjustedConfidence(
   session: { sessionLabel: string; dayOfWeek: number },
 ): { adjustedConfidence: number; boost: number; patterns: PatternMatch[] } {
   const stats = getTickerStats(ticker);
+
+  // Determine current direction from TA
+  const isBullish = ta.rsi > 50 && ta.supertrend.direction === 'up' && ta.macd.histogram > 0;
+  const isBearish = ta.rsi < 50 && ta.supertrend.direction === 'down' && ta.macd.histogram < 0;
+  const currentDirection: 'BULLISH' | 'BEARISH' | 'NEUTRAL' = isBullish ? 'BULLISH' : isBearish ? 'BEARISH' : 'NEUTRAL';
+
   const patterns = findSimilarSetups(
     ticker, ta.rsi, ta.adx, ta.macd.histogram,
     classifyRegime(ta, []).regime,
     session.sessionLabel,
     session.dayOfWeek,
+    currentDirection,
   );
 
   let boost = 0;
@@ -389,8 +421,10 @@ export function getExperienceAdjustedConfidence(
     else if (stats.trend === 'DECLINING') boost -= 5;
   }
 
-  // Boost from matching patterns
+  // Boost from matching patterns — direction-aware
   for (const p of patterns) {
+    const patternDirection = p.pattern.includes('BULLISH') ? 'BULLISH' : p.pattern.includes('BEARISH') ? 'BEARISH' : null;
+    if (patternDirection && patternDirection !== currentDirection) continue; // skip if direction mismatch in pattern label
     if (p.confidence >= 60 && p.recommendation !== 'HOLD') boost += 3;
     else if (p.confidence <= 35 && p.recommendation !== 'HOLD') boost -= 3;
   }

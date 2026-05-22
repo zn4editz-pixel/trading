@@ -23,7 +23,7 @@ export function generateSelfAnalysis(
   currentRegime?: string,
   currentSentiment?: number,
 ): SelfAnalysisReport {
-  const pctChange = ((actualPrice - pred.entryPrice) / pred.entryPrice) * 100;
+  const pctChange = pred.entryPrice > 0 ? ((actualPrice - pred.entryPrice) / pred.entryPrice) * 100 : 0;
   const expectedDirection = pred.direction;
   const actualDirection = pctChange > 0 ? 'BULLISH' : pctChange < 0 ? 'BEARISH' : 'NEUTRAL';
   const directionalCorrect = expectedDirection === actualDirection || expectedDirection === 'NEUTRAL';
@@ -45,7 +45,7 @@ export function generateSelfAnalysis(
     // RSI analysis
     if (s.rsi > 50 && s.rsi < 70 && directionalCorrect) indicatorsHelped.push('RSI');
     else if ((s.rsi > 70 || s.rsi < 30) && !directionalCorrect) indicatorsFailed.push('RSI');
-    else if (s.rsi > 50 && s.rsi < 70) indicatorsHelped.push('RSI (neutral zone)');
+    else if (s.rsi > 50 && s.rsi < 70 && !directionalCorrect) indicatorsFailed.push('RSI (neutral — gave no edge)');
 
     // MACD analysis
     if (s.macdHistogram > 0 && directionalCorrect) indicatorsHelped.push('MACD');
@@ -61,11 +61,14 @@ export function generateSelfAnalysis(
     if (s.bollingerWidth < 4 && absMove > expectedMove) indicatorsFailed.push('Bollinger (squeeze failed)');
 
     // Supertrend
-    if ((s.supertrendDirection === 'up' && directionalCorrect) ||
-        (s.supertrendDirection === 'down' && !directionalCorrect && pctChange < 0)) {
+    if ((s.supertrendDirection === 'up' && directionalCorrect && pctChange > 0) ||
+        (s.supertrendDirection === 'down' && directionalCorrect && pctChange < 0)) {
       indicatorsHelped.push('Supertrend');
-    } else if (s.supertrendDirection !== 'up' && directionalCorrect) {
-      indicatorsFailed.push('Supertrend (contradicted)');
+    } else if ((s.supertrendDirection === 'up' && pctChange < 0) ||
+               (s.supertrendDirection === 'down' && pctChange > 0)) {
+      indicatorsFailed.push('Supertrend (wrong direction)');
+    } else if (!directionalCorrect) {
+      indicatorsFailed.push('Supertrend (prediction failed despite alignment)');
     }
 
     // Volume
@@ -146,9 +149,9 @@ export function generateFailureAnalysisReport(
   pred: AIMemoryPrediction,
   actualPrice: number,
 ): FailureAnalysisReport {
-  const pctChange = ((actualPrice - pred.entryPrice) / pred.entryPrice) * 100;
+  const pctChange = pred.entryPrice > 0 ? ((actualPrice - pred.entryPrice) / pred.entryPrice) * 100 : 0;
   const absMove = Math.abs(pctChange);
-  const expectedMove = pred.targetPrice > 0 ? Math.abs((pred.targetPrice - pred.entryPrice) / pred.entryPrice) * 100 : 2;
+  const expectedMove = pred.targetPrice > 0 && pred.entryPrice > 0 ? Math.abs((pred.targetPrice - pred.entryPrice) / pred.entryPrice) * 100 : 2;
   const reasons: string[] = [];
   let primaryReason = 'Unexpected market movement';
   let volatilitySpike = false, newsEvent = false, regimeChange = false;

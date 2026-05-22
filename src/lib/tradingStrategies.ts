@@ -68,14 +68,18 @@ export function generateAction(
     else action = 'HOLD';
   }
 
-  // News Veto: suppress BUY signals when news sentiment is very negative
+  // News Veto: suppress BUY when news is negative, suppress SELL when news is positive
   let vetoed = false;
   let vetoReason = '';
-  if (newsSentiment !== undefined && newsSentiment < -0.5) {
-    if (action === 'STRONG_BUY' || action === 'BUY') {
+  if (newsSentiment !== undefined) {
+    if (newsSentiment < -50 && (action === 'STRONG_BUY' || action === 'BUY')) {
       action = 'HOLD';
       vetoed = true;
       vetoReason = 'Technical indicators are bullish, but negative news sentiment has triggered a safety veto.';
+    } else if (newsSentiment > 50 && (action === 'STRONG_SELL' || action === 'SELL')) {
+      action = 'HOLD';
+      vetoed = true;
+      vetoReason = 'Technical indicators are bearish, but positive news sentiment has triggered a safety veto.';
     }
   }
 

@@ -8,7 +8,9 @@ import {
 } from './ai';
 
 // Track which prediction IDs have been analyzed (prevents re-analysis)
+// Capped at 1000 entries to prevent memory leak
 const analyzedIds = new Set<string>();
+const MAX_ANALYZED_IDS = 1000;
 
 export function runAILearningOnResolved(): {
   analyzed: number;
@@ -31,7 +33,11 @@ export function runAILearningOnResolved(): {
         aiPred, aiPred.actualPrice, aiPred.regime, aiPred.sentimentScore,
       );
 
-      // Mark as analyzed
+      // Mark as analyzed; evict oldest when cap reached
+      if (analyzedIds.size >= MAX_ANALYZED_IDS) {
+        const first = analyzedIds.values().next().value;
+        if (first !== undefined) analyzedIds.delete(first);
+      }
       analyzedIds.add(pred.id);
       analyzed++;
     }

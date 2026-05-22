@@ -32,6 +32,7 @@ interface MarketContextValue {
   getStock: (ticker: string) => QuoteData | undefined;
   getIndex: (symbol: string) => QuoteData | undefined;
   getHistory: (ticker: string) => OHLC[] | undefined;
+  getSessionHL: (ticker: string) => { high: number; low: number } | undefined;
   isLive: boolean;
   isDrifting: boolean;
   connectionStatus: ConnectionStatus;
@@ -40,7 +41,7 @@ interface MarketContextValue {
 
 const MarketContext = createContext<MarketContextValue>({
   stocks: {}, indices: {}, getStock: () => undefined, getIndex: () => undefined,
-  getHistory: () => undefined, isLive: false, isDrifting: false, connectionStatus: 'disconnected', historyLoading: true,
+  getHistory: () => undefined, getSessionHL: () => undefined, isLive: false, isDrifting: false, connectionStatus: 'disconnected', historyLoading: true,
 });
 
 export function useMarketData() {
@@ -56,6 +57,7 @@ export function MarketDataProvider({ children }: { children: React.ReactNode }) 
   const [historyCache, setHistoryCache] = useState<Record<string, OHLC[]>>({});
   const [historyLoading, setHistoryLoading] = useState(true);
   const lastReal = useRef<Record<string, { price: number; prevClose: number; volume: number; time: number }>>({});
+  const sessionHL = useRef<Record<string, { high: number; low: number; open: number; day: string }>>({});
   const failCount = useRef(0);
   const historyFetched = useRef(false);
   const driftTimerRef = useRef<NodeJS.Timeout | null>(null);
@@ -101,12 +103,16 @@ export function MarketDataProvider({ children }: { children: React.ReactNode }) 
       const newStocks: Record<string, QuoteData> = {};
       const newIndices: Record<string, QuoteData> = {};
 
+      const today = new Date().toISOString().split('T')[0];
       for (const [yahooSym, info] of Object.entries(data.stocks || {})) {
         const ticker = YAHOO_TO_TICKER[yahooSym] || yahooSym.replace('.NS', '');
         if (info && typeof info.price === 'number') {
+          const apiHigh = info.high || info.price;
+          const apiLow = info.low || info.price;
           const entry: QuoteData = {
             price: info.price, change: info.change || 0, changePercent: info.changePercent || 0,
-            high: info.high || info.price, low: info.low || info.price,
+            high: Math.max(sessionHL.current[ticker]?.high || 0, apiHigh, info.price),
+            low: sessionHL.current[ticker]?.low ? Math.min(sessionHL.current[ticker].low, apiLow, info.price) : Math.min(apiLow, info.price),
             open: info.open || info.price, prevClose: info.prevClose || info.price,
             volume: info.volume || 0, bid: info.bid || info.price, ask: info.ask || info.price,
             marketCap: info.marketCap, pe: info.pe, dividendYield: info.dividendYield,
@@ -114,6 +120,13 @@ export function MarketDataProvider({ children }: { children: React.ReactNode }) 
           };
           newStocks[ticker] = entry;
           lastReal.current[ticker] = { price: info.price, prevClose: info.prevClose || info.price, volume: info.volume || 0, time: now };
+          // Track running session high/low
+          if (!sessionHL.current[ticker] || sessionHL.current[ticker].day !== today) {
+            sessionHL.current[ticker] = { high: entry.high, low: entry.low, open: entry.open, day: today };
+          } else {
+            sessionHL.current[ticker].high = Math.max(sessionHL.current[ticker].high, entry.high, info.price);
+            sessionHL.current[ticker].low = Math.min(sessionHL.current[ticker].low, entry.low, info.price);
+          }
         }
       }
 
@@ -176,41 +189,23 @@ export function MarketDataProvider({ children }: { children: React.ReactNode }) 
           clearDrift();
           return;
         }
+        // Drift mode: freeze last real prices, update timestamps only.
+        // No synthetic price generation — prevents fake analytics on fabricated data.
         setStocks(prev => {
           const next: Record<string, QuoteData> = {};
           for (const [ticker, s] of Object.entries(prev)) {
-            const real = lastReal.current[ticker];
-            if (!real) { next[ticker] = s; continue; }
-            const secondsSinceReal = (Date.now() - real.time) / 1000;
-            const maxDrift = real.price * 0.0005 * Math.min(secondsSinceReal, 10);
-            const drift = (Math.random() - 0.5) * maxDrift * 2;
-            const newPrice = parseFloat((s.price + drift).toFixed(2));
-            if (newPrice <= 0) { next[ticker] = s; continue; }
-            const change = parseFloat((newPrice - real.prevClose).toFixed(2));
-            const changePercent = parseFloat(((change / real.prevClose) * 100).toFixed(2));
-            const high = parseFloat((Math.max(s.high || newPrice, newPrice)).toFixed(2));
-            const low = parseFloat((Math.min(s.low || newPrice, newPrice)).toFixed(2));
-            const volume = (s.volume || 0) + Math.floor(Math.random() * 1000);
-            next[ticker] = { ...s, price: newPrice, change, changePercent, high, low, volume };
+            next[ticker] = { ...s, timestamp: Date.now() };
           }
           return next;
         });
-
         setIndices(prev => {
           const next: Record<string, QuoteData> = {};
           for (const [sym, s] of Object.entries(prev)) {
-            const real = lastReal.current[sym];
-            if (!real) { next[sym] = s; continue; }
-            const drift = (Math.random() - 0.5) * real.price * 0.0003;
-            const newPrice = parseFloat((s.price + drift).toFixed(2));
-            if (newPrice <= 0) { next[sym] = s; continue; }
-            const change = parseFloat((newPrice - real.prevClose).toFixed(2));
-            const changePercent = parseFloat(((change / real.prevClose) * 100).toFixed(2));
-            next[sym] = { ...s, price: newPrice, change, changePercent };
+            next[sym] = { ...s, timestamp: Date.now() };
           }
           return next;
         });
-      }, 1000);
+      }, 10000);
     }
 
     if (isLive) {
@@ -225,9 +220,13 @@ export function MarketDataProvider({ children }: { children: React.ReactNode }) 
   const getStock = useCallback((ticker: string) => stocks[ticker], [stocks]);
   const getIndex = useCallback((symbol: string) => indices[symbol], [indices]);
   const getHistory = useCallback((ticker: string) => historyCache[ticker], [historyCache]);
+  const getSessionHL = useCallback((ticker: string) => {
+    const hl = sessionHL.current[ticker];
+    return hl ? { high: hl.high, low: hl.low } : undefined;
+  }, []);
 
   return (
-    <MarketContext.Provider value={{ stocks, indices, getStock, getIndex, getHistory, isLive, isDrifting, connectionStatus, historyLoading }}>
+    <MarketContext.Provider value={{ stocks, indices, getStock, getIndex, getHistory, getSessionHL, isLive, isDrifting, connectionStatus, historyLoading }}>
       {children}
     </MarketContext.Provider>
   );

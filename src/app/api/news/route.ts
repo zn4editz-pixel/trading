@@ -1,11 +1,31 @@
 import { ALL_TICKERS, tickerToYahoo } from '@/lib/marketConfig';
+import { classifySentiment } from '@/lib/newsStore';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 30;
 
+function sanitizeHeadline(text: string): string {
+  return text.replace(/<[^>]*>/g, '').replace(/[<>"'&]/g, c => ({ '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;', '&': '&amp;' }[c] || c));
+}
+
+// Server-side dedup cache
+const seenHeadlines = new Set<string>();
+const DEDUP_WINDOW_MS = 300_000; // 5 min dedup window
+
+function isDuplicate(headline: string): boolean {
+  const key = headline.toLowerCase().replace(/[^a-z0-9]/g, '');
+  if (seenHeadlines.has(key)) return true;
+  seenHeadlines.add(key);
+  // Prune cache periodically by keeping only recent entries
+  if (seenHeadlines.size > 500) {
+    seenHeadlines.clear();
+  }
+  return false;
+}
+
 async function fetchYahooFinanceNews(): Promise<{ headline: string; source: string; tickers: string[]; url?: string }[] | null> {
   try {
-    const sampleTickers = ALL_TICKERS.slice(0, 15).map(t => tickerToYahoo(t)).join(',');
+    const sampleTickers = ALL_TICKERS.map(t => tickerToYahoo(t)).join(',');
     const url = `https://query1.finance.yahoo.com/v1/finance/news?symbols=${sampleTickers}&region=US&lang=en-US`;
     const res = await fetch(url, {
       headers: { 'User-Agent': 'Mozilla/5.0', 'Accept': 'application/json' },
@@ -14,13 +34,14 @@ async function fetchYahooFinanceNews(): Promise<{ headline: string; source: stri
     if (!res.ok) return null;
     const data = await res.json();
     if (!data?.main || !Array.isArray(data.main)) return null;
-    return data.main.slice(0, 20).map((item: Record<string, unknown>) => ({
-      headline: (item.title as string) || '',
-      source: ((item.provider as Record<string, unknown>)?.displayName as string) || (item.publisher as string) || 'Yahoo Finance',
-      tickers: ((item.relatedTickers as string[]) || []).map((t: string) => t.replace('.NS', '')).filter((t: string) => ALL_TICKERS.includes(t)),
-      url: ((item.clickThroughUrl as Record<string, unknown>)?.url as string) || (item.link as string) || undefined,
-    })).filter((item: { headline: string }) => item.headline.length > 10);
-  } catch {
+    return data.main.slice(0, 30).map((item: Record<string, unknown>) => ({
+      headline: typeof item.title === 'string' ? item.title : '',
+      source: typeof (item.provider as Record<string, unknown>)?.displayName === 'string' ? (item.provider as Record<string, unknown>).displayName as string : typeof item.publisher === 'string' ? item.publisher : 'Yahoo Finance',
+      tickers: (Array.isArray(item.relatedTickers) ? (item.relatedTickers as string[]) : []).map((t: string) => t.replace('.NS', '')).filter((t: string) => ALL_TICKERS.includes(t)),
+      url: typeof ((item.clickThroughUrl as Record<string, unknown>)?.url) === 'string' ? (item.clickThroughUrl as Record<string, unknown>).url as string : typeof item.link === 'string' ? item.link : undefined,
+    })).filter((item: { headline: string }) => item.headline.length > 10 && !isDuplicate(item.headline));
+    } catch (e) {
+    console.warn('[News] Yahoo Finance fetch failed:', e);
     return null;
   }
 }
@@ -45,38 +66,83 @@ async function fetchMarketWatchNews(): Promise<{ headline: string; source: strin
       const l = m[1].trim();
       if (l.startsWith('http')) links.push(l);
     }
-    for (let i = 0; i < Math.min(titles.length, links.length, 15); i++) {
+    for (let i = 0; i < Math.min(titles.length, links.length, 20); i++) {
+      if (isDuplicate(titles[i])) continue;
       const tickersFound = ALL_TICKERS.filter(t => titles[i].toUpperCase().includes(t));
       items.push({ headline: titles[i], source: 'MarketWatch', tickers: tickersFound, url: links[i] });
     }
     return items.length > 0 ? items : null;
-  } catch {
+  } catch (e) {
+    console.warn('[News] MarketWatch fetch failed:', e);
+    return null;
+  }
+}
+
+async function fetchMoneycontrolNews(): Promise<{ headline: string; source: string; tickers: string[]; url?: string }[] | null> {
+  try {
+    const url = 'https://www.moneycontrol.com/rss/MCtopnews.xml';
+    const res = await fetch(url, { signal: AbortSignal.timeout(6000) });
+    if (!res.ok) return null;
+    const text = await res.text();
+    const items: { headline: string; source: string; tickers: string[]; url?: string }[] = [];
+    const titleRegex = /<title[^>]*>([^<]+)<\/title>/gi;
+    const linkRegex = /<link[^>]*>([^<]+)<\/link>/gi;
+    const titles: string[] = [];
+    const links: string[] = [];
+    let m;
+    while ((m = titleRegex.exec(text)) !== null) {
+      const t = m[1].trim();
+      if (!t.startsWith('Moneycontrol') && !t.includes('News')) titles.push(t);
+    }
+    while ((m = linkRegex.exec(text)) !== null) {
+      const l = m[1].trim();
+      if (l.startsWith('http')) links.push(l);
+    }
+    for (let i = 0; i < Math.min(titles.length, links.length, 20); i++) {
+      if (isDuplicate(titles[i])) continue;
+      const tickersFound = ALL_TICKERS.filter(t => titles[i].toUpperCase().includes(t));
+      items.push({ headline: titles[i], source: 'Moneycontrol', tickers: tickersFound, url: links[i] });
+    }
+    return items.length > 0 ? items : null;
+  } catch (e) {
+    console.warn('[News] Moneycontrol fetch failed:', e);
     return null;
   }
 }
 
 export async function GET() {
-  let news = await fetchYahooFinanceNews();
-  if (!news || news.length === 0) {
-    news = await fetchMarketWatchNews();
+  // Fetch all three sources in parallel
+  const [yahooNews, marketWatchNews, moneycontrolNews] = await Promise.all([
+    fetchYahooFinanceNews(),
+    fetchMarketWatchNews(),
+    fetchMoneycontrolNews(),
+  ]);
+
+  const rawItems: { headline: string; source: string; tickers: string[]; url?: string }[] = [];
+  if (yahooNews) {
+    for (const item of yahooNews) {
+      rawItems.push({ ...item, headline: sanitizeHeadline(item.headline) });
+    }
+  }
+  if (marketWatchNews) {
+    for (const item of marketWatchNews) {
+      rawItems.push({ ...item, headline: sanitizeHeadline(item.headline) });
+    }
+  }
+  if (moneycontrolNews) {
+    for (const item of moneycontrolNews) {
+      rawItems.push({ ...item, headline: sanitizeHeadline(item.headline) });
+    }
   }
 
-  if (!news) {
-    return Response.json({ news: [], generated: false, count: 0 });
-  }
-  const classifiedNews = news.map((item, idx) => {
-    const text = item.headline.toLowerCase();
-    const bullishWords = ['surge', 'rally', 'gain', 'breakout', 'bullish', 'upgrade', 'positive', 'growth', 'profit', 'rise', 'higher', 'beat', 'strong', 'bull', 'outperform', 'buy', 'overweight', 'upbeat', 'recovery', 'expansion', 'boom', 'opportunity', 'record', 'high'];
-    const bearishWords = ['drop', 'slide', 'decline', 'sell', 'bearish', 'downgrade', 'negative', 'loss', 'fall', 'lower', 'miss', 'weak', 'bear', 'underperform', 'reduce', 'sell-off', 'crash', 'plunge', 'tumble', 'slump', 'downturn', 'recession', 'slowdown', 'warning', 'risk', 'volatile', 'uncertainty'];
-    let bullishScore = 0, bearishScore = 0;
-    for (const w of bullishWords) { if (text.includes(w)) bullishScore++; }
-    for (const w of bearishWords) { if (text.includes(w)) bearishScore++; }
-    let sentiment: 'BULLISH' | 'BEARISH' | 'NEUTRAL' = 'NEUTRAL';
-    if (bullishScore > bearishScore + 1) sentiment = 'BULLISH';
-    else if (bearishScore > bullishScore + 1) sentiment = 'BEARISH';
-
-    const impactScore = Math.min(95, 50 + (Math.abs(bullishScore - bearishScore) * 8) + (item.tickers.length > 0 ? 10 : 0) + Math.floor(Math.random() * 15));
+  const classifiedNews = rawItems.map((item, idx) => {
+    const sentiment = classifySentiment(item.headline);
     const hasIndianTickers = item.tickers.some(t => !['AAPL','MSFT','GOOGL','AMZN','NVDA','META','TSLA','JPM','V','JNJ','WMT','PG','MA','UNH','HD','AMD','PLTR','NFLX','DIS','ADBE','CRM','INTC','CSCO','ORCL','IBM','QCOM','AVGO','TXN','AMAT','MU','NOW','ABNB','COST','PEP','KO','BA'].includes(t));
+    const wordCount = item.headline.split(' ').length;
+    const impactBase = sentiment === 'BULLISH' ? 55 : sentiment === 'BEARISH' ? 55 : 30;
+    const tickerBonus = Math.min(25, item.tickers.length * 8);
+    const lengthBonus = Math.min(10, wordCount * 1.5);
+    const impactScore = Math.min(95, impactBase + tickerBonus + lengthBonus);
 
     return {
       id: `news-${Date.now()}-${idx}`,

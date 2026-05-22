@@ -135,7 +135,7 @@ export default function EndOfDayReport() {
               {/* Per-prediction breakdown */}
               <div className="mt-3 space-y-1 max-h-[200px] overflow-y-auto">
                 {todaysResolved.slice(0, 20).map(p => (
-                  <div key={p.id} className="flex items-center justify-between px-2 py-1.5 bg-slate-950/40 rounded text-[8px] font-mono">
+                  <div key={p.id} className="flex items-center justify-between gap-1 px-2 py-1.5 bg-slate-950/40 rounded text-[8px] font-mono">
                     <div className="flex items-center gap-2">
                       <span className={`font-bold ${p.result === 'CORRECT' ? 'text-emerald-400' : p.result === 'WRONG' ? 'text-red-400' : 'text-yellow-400'}`}>
                         {p.result === 'CORRECT' ? '✓' : p.result === 'WRONG' ? '✗' : '~'}

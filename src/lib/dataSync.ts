@@ -58,7 +58,6 @@ const supabaseTableMap: Record<string, string> = {
   ai_kb_knowledge_snapshot: 'ai_knowledge',
   ai_kb_experience_records: 'resolved_predictions_archive',
   opencode_prediction_store: 'predictions',
-  opencode_ml_models: 'predictions',
   opencode_error_log: 'ai_decision_logs',
 };
 
@@ -117,12 +116,12 @@ const supabaseAdapter: StorageAdapter = {
           conflicting_indicators: (row.conflictingIndicators as string[]) || [],
         }));
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        (async () => { try { await supabase.from('predictions').upsert(toInsert as any); } catch {} })();
+        (async () => { try { await (supabase as any).from('predictions').upsert(toInsert as any); } catch (e) { logError('Storage', 'Supabase predictions upsert failed', e); } })();
       } else if (table === 'ai_evolution_logs') {
         // Indicator weights snapshot
         const w = value as Record<string, unknown>;
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        (async () => { try { await supabase.from('ai_evolution_logs').insert({ weights: w.weights, default_weight: w.defaultWeight, total_samples: w.totalSamples, recorded_at: w.lastUpdated as number || Date.now() } as any); } catch {} })();
+        (async () => { try { await (supabase as any).from('ai_evolution_logs').insert({ weights: w.weights, default_weight: w.defaultWeight, total_samples: w.totalSamples, recorded_at: w.lastUpdated as number || Date.now() } as any); } catch (e) { logError('Storage', 'Supabase evolution log insert failed', e); } })();
       } else if (table === 'resolved_predictions_archive' && Array.isArray(value)) {
         // Bulk insert resolved prediction records
         const rows = value as Record<string, unknown>[];
@@ -148,9 +147,9 @@ const supabaseAdapter: StorageAdapter = {
           archived_at: Date.now(),
         }));
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        (async () => { try { await supabase.from('resolved_predictions_archive').upsert(toInsert as any); } catch {} })();
+        (async () => { try { await (supabase as any).from('resolved_predictions_archive').upsert(toInsert as any); } catch (e) { logError('Storage', 'Supabase archive upsert failed', e); } })();
       }
-    } catch { /* async fire-and-forget */ }
+    } catch (e) { logError('Storage', 'Supabase sync failed', e); }
   },
   remove(key: string): void {
     localStorageAdapter.remove(key);

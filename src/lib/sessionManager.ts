@@ -55,7 +55,9 @@ const GUEST_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const EPOCH_BASE_MS = 1672531200000; // Jan 1 2023 00:00 UTC
 
 function getGuestSecret(): string {
-  return process.env.NEXT_PUBLIC_ADMIN_EMAIL || 'opencode-guest-default-secret';
+  const secret = process.env.NEXT_PUBLIC_ADMIN_EMAIL;
+  if (!secret) throw new Error('Guest code system requires ADMIN_EMAIL environment variable');
+  return secret;
 }
 
 function guestHMAC(data: string): string {
@@ -105,7 +107,7 @@ export function generateGuestCode(label: string, durationMs: number): GuestCode 
   const guest: GuestCode = { code, label, createdAt: Date.now(), expiresAt, used: false };
   const all = getGuestCodes();
   all.push(guest);
-  try { localStorage.setItem(GUEST_CODES_KEY, JSON.stringify(all)); } catch { /* */ }
+  try { localStorage.setItem(GUEST_CODES_KEY, JSON.stringify(all));   } catch (e) { logWarn('Guest', 'Failed to save guest code', e); }
   return guest;
 }
 
@@ -118,7 +120,7 @@ export function getGuestCodes(): GuestCode[] {
 
 export function revokeGuestCode(code: string): void {
   const all = getGuestCodes().filter(g => g.code !== code);
-  try { localStorage.setItem(GUEST_CODES_KEY, JSON.stringify(all)); } catch { /* */ }
+  try { localStorage.setItem(GUEST_CODES_KEY, JSON.stringify(all)); } catch (e) { logWarn('Guest', 'Failed to revoke code', e); }
 }
 
 export function validateGuestCode(code: string): GuestCode | null {
@@ -199,7 +201,7 @@ export async function logoutFromSupabase(): Promise<void> {
     try {
       const supabase = getSupabase();
       await supabase.auth.signOut();
-    } catch { }
+    } catch (e) { logWarn('Auth', 'Supabase signOut failed', e); }
   }
   destroySessionCookie();
 }

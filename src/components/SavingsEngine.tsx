@@ -47,7 +47,7 @@ export default function SavingsEngine() {
           <label className="block text-[9px] font-bold uppercase text-slate-400 tracking-wider mb-1.5">Capital Amount (USD)</label>
           <div className="relative">
             <span className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500 font-mono text-sm">$</span>
-            <input type="number" value={capital} onChange={e => setCapital(Math.max(0, Number(e.target.value)))} className="w-full rounded-xl border border-slate-800 bg-slate-950 pl-7 pr-3 py-2.5 text-sm focus:border-emerald-500 focus:outline-none font-mono" />
+            <input type="number" min={0} max={999999999} step={100} value={capital} onChange={e => setCapital(Math.min(999999999, Math.max(0, Number(e.target.value) || 0)))} className="w-full rounded-xl border border-slate-800 bg-slate-950 pl-7 pr-3 py-2.5 text-sm focus:border-emerald-500 focus:outline-none font-mono" />
           </div>
         </div>
 
@@ -55,7 +55,7 @@ export default function SavingsEngine() {
           <label className="block text-[9px] font-bold uppercase text-slate-400 tracking-wider mb-1.5">Monthly SIP Addition</label>
           <div className="relative">
             <span className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500 font-mono text-sm">$</span>
-            <input type="number" value={monthlyAdd} onChange={e => setMonthlyAdd(Math.max(0, Number(e.target.value)))} className="w-full rounded-xl border border-slate-800 bg-slate-950 pl-7 pr-3 py-2.5 text-sm focus:border-emerald-500 focus:outline-none font-mono" />
+            <input type="number" min={0} max={999999999} step={50} value={monthlyAdd} onChange={e => setMonthlyAdd(Math.min(999999999, Math.max(0, Number(e.target.value) || 0)))} className="w-full rounded-xl border border-slate-800 bg-slate-950 pl-7 pr-3 py-2.5 text-sm focus:border-emerald-500 focus:outline-none font-mono" />
           </div>
         </div>
 

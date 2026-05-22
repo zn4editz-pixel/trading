@@ -143,7 +143,7 @@ export function computeABTest(
   const p = total > 0 ? aWins / total : 0.5;
   const expected = total * 0.5;
   const z = total > 0 ? Math.abs(aWins - expected) / Math.sqrt(total * 0.5 * 0.5) : 0;
-  const significance = Math.min(99.9, (1 - (0.5 * (1 + erf(z / Math.sqrt(2))))) * 100);
+  const significance = Math.min(99.9, (0.5 * (1 + erf(z / Math.sqrt(2)))) * 100);
 
   let winner: 'A' | 'B' | 'TIE' | null = null;
   if (significance > 95 && aWins > bWins) winner = 'A';
