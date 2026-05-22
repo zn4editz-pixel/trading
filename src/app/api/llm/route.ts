@@ -46,8 +46,8 @@ export async function GET() {
   const configured = !!(process.env.OPENAI_API_KEY || process.env.LLM_API_KEY);
   return NextResponse.json({
     configured,
-    provider: configured ? 'openai-compatible' : 'none',
-    model: process.env.LLM_MODEL || 'gpt-4o-mini',
-    url: process.env.LLM_API_URL || 'https://api.openai.com/v1',
+    provider: configured ? (process.env.LLM_API_URL ? 'custom' : 'groq-free') : 'none',
+    model: process.env.LLM_MODEL || 'llama-3.3-70b-versatile',
+    url: process.env.LLM_API_URL || 'https://api.groq.com/v1',
   });
 }
