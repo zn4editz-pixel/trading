@@ -3,26 +3,27 @@ import { getServiceClient } from './supabase';
 import { ALL_TICKERS, tickerToYahoo, getTickerName } from './marketConfig';
 import { type OHLC } from './technicalAnalysis';
 import { computeModelParams, predictWithModel, type MLModel } from './mlEngine';
+import { runAdaptiveLearning } from './ai/knowledgeBase';
 import YahooFinance from 'yahoo-finance2';
-import { markEngineRunning, markQuote, markMLCycle, markHistoryCount } from './engineState';
+import { markEngineRunning, markQuote, markMLCycle, markHistoryCount, markNewsCycle, markAILearning, markMacroShock, type ClassifiedNewsItem } from './engineState';
+import { classifySentiment } from './newsStore';
 
 let _yh: InstanceType<typeof YahooFinance> | null = null;
 function yf() { if (!_yh) _yh = new YahooFinance(); return _yh; }
 const models = new Map<string, MLModel>();
 
-// History cache with LRU eviction
 const historyCache = new Map<string, { candles: OHLC[]; fetchedAt: number }>();
 const MAX_CACHE_ENTRIES = 120;
 const HISTORY_TTL = 60 * 60 * 1000;
 
-// Rate limiter: max 1 call per 1500ms for history fetches (Yahoo v2 ~100 req/min)
 let lastHistoryCall = 0;
 const HISTORY_MIN_INTERVAL = 1500;
 
-// Graceful shutdown
 let shuttingDown = false;
 let quoteTimer: ReturnType<typeof setInterval> | null = null;
 let mlTimer: ReturnType<typeof setTimeout> | null = null;
+let newsTimer: ReturnType<typeof setInterval> | null = null;
+let aiTimer: ReturnType<typeof setInterval> | null = null;
 const activeFetches = new Set<Promise<unknown>>();
 
 let started = false;
@@ -30,42 +31,184 @@ let started = false;
 function log(msg: string) { console.log(`[Engine] ${msg}`); }
 function warn(msg: string) { console.warn(`[Engine] ${msg}`); }
 
+// === News helpers ===
+const seenHeadlines = new Set<string>();
+
+function isDuplicate(headline: string): boolean {
+  const key = headline.toLowerCase().replace(/[^a-z0-9]/g, '');
+  if (seenHeadlines.has(key)) return true;
+  seenHeadlines.add(key);
+  if (seenHeadlines.size > 500) seenHeadlines.clear();
+  return false;
+}
+
+function sanitizeHeadline(text: string): string {
+  return text.replace(/<[^>]*>/g, '').replace(/[<>"'&]/g, c => ({ '<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;','&':'&amp;' }[c]||c));
+}
+
+async function fetchYahooFinanceNews(): Promise<{ headline: string; source: string; tickers: string[]; url?: string }[] | null> {
+  try {
+    const sampleTickers = ALL_TICKERS.map(t => tickerToYahoo(t)).join(',');
+    const url = `https://query1.finance.yahoo.com/v1/finance/news?symbols=${sampleTickers}&region=US&lang=en-US`;
+    const res = await fetch(url, {
+      headers: { 'User-Agent': 'Mozilla/5.0', 'Accept': 'application/json' },
+      signal: AbortSignal.timeout(8000),
+    });
+    if (!res.ok) return null;
+    const data = await res.json();
+    const rawItems: Record<string, unknown>[] | undefined =
+      (Array.isArray(data?.main) ? data.main : undefined) ??
+      (Array.isArray(data?.items) ? data.items : undefined) ??
+      (Array.isArray(data?.data) ? data.data : undefined) ??
+      (Array.isArray(data) ? data : undefined) ?? null;
+    if (!rawItems) return null;
+    return rawItems.slice(0, 30).map((item: Record<string, unknown>) => ({
+      headline: typeof item.title === 'string' ? item.title : typeof item.headline === 'string' ? item.headline : '',
+      source: typeof item.publisher === 'string' ? item.publisher : 'Yahoo Finance',
+      tickers: (Array.isArray(item.relatedTickers) ? item.relatedTickers : []).map((t: unknown) => String(t).replace('.NS', '')).filter((t: string) => ALL_TICKERS.includes(t)),
+      url: typeof item.link === 'string' ? item.link : typeof item.url === 'string' ? item.url : undefined,
+    })).filter((item: { headline: string }) => item.headline.length > 10 && !isDuplicate(item.headline));
+  } catch { return null; }
+}
+
+async function fetchMarketWatchNews(): Promise<{ headline: string; source: string; tickers: string[]; url?: string }[] | null> {
+  try {
+    const url = 'https://feeds.content.dowjones.io/public/rss/mw_top_stories';
+    const res = await fetch(url, { signal: AbortSignal.timeout(6000) });
+    if (!res.ok) return null;
+    const text = await res.text();
+    const items: { headline: string; source: string; tickers: string[]; url?: string }[] = [];
+    const titleRegex = /<title[^>]*>([^<]+)<\/title>/gi;
+    const linkRegex = /<link[^>]*>([^<]+)<\/link>/gi;
+    const titles: string[] = [];
+    const links: string[] = [];
+    let m;
+    while ((m = titleRegex.exec(text)) !== null) { const t = m[1].trim(); if (!t.startsWith('MarketWatch') && !t.startsWith('Top Stories')) titles.push(t); }
+    while ((m = linkRegex.exec(text)) !== null) { const l = m[1].trim(); if (l.startsWith('http')) links.push(l); }
+    for (let i = 0; i < Math.min(titles.length, links.length, 20); i++) {
+      if (isDuplicate(titles[i])) continue;
+      const tickersFound = ALL_TICKERS.filter(t => titles[i].toUpperCase().includes(t));
+      items.push({ headline: titles[i], source: 'MarketWatch', tickers: tickersFound, url: links[i] });
+    }
+    return items.length > 0 ? items : null;
+  } catch { return null; }
+}
+
+async function fetchMoneycontrolNews(): Promise<{ headline: string; source: string; tickers: string[]; url?: string }[] | null> {
+  try {
+    const url = 'https://www.moneycontrol.com/rss/MCtopnews.xml';
+    const res = await fetch(url, { signal: AbortSignal.timeout(6000) });
+    if (!res.ok) return null;
+    const text = await res.text();
+    const items: { headline: string; source: string; tickers: string[]; url?: string }[] = [];
+    const titleRegex = /<title[^>]*>([^<]+)<\/title>/gi;
+    const linkRegex = /<link[^>]*>([^<]+)<\/link>/gi;
+    const titles: string[] = [];
+    const links: string[] = [];
+    let m;
+    while ((m = titleRegex.exec(text)) !== null) { const t = m[1].trim(); if (!t.startsWith('Moneycontrol') && !t.includes('News')) titles.push(t); }
+    while ((m = linkRegex.exec(text)) !== null) { const l = m[1].trim(); if (l.startsWith('http')) links.push(l); }
+    for (let i = 0; i < Math.min(titles.length, links.length, 20); i++) {
+      if (isDuplicate(titles[i])) continue;
+      const tickersFound = ALL_TICKERS.filter(t => titles[i].toUpperCase().includes(t));
+      items.push({ headline: titles[i], source: 'Moneycontrol', tickers: tickersFound, url: links[i] });
+    }
+    return items.length > 0 ? items : null;
+  } catch { return null; }
+}
+
+function classifyAndFormat(rawItems: { headline: string; source: string; tickers: string[]; url?:string }[]): ClassifiedNewsItem[] {
+  const classifiedNews = rawItems.map((item, idx) => {
+    const sentiment = classifySentiment(item.headline);
+    const indianOnly = ['RELIANCE','TCS','HDFCBANK','INFY','ICICIBANK','SBIN','ITC','KOTAKBANK','AXISBANK','LT','BHARTIARTL','HCLTECH','SUNPHARMA','TITAN','ASIANPAINT','MARUTI','NTPC','ONGC','POWERGRID','ULTRACEMCO','BAJFINANCE','ADANIPORTS','HINDUNILVR','WIPRO','TRENT','HDFCLIFE','TATAMOTORS','M&M','KALYANKJ','COLPAL','NESTLEIND','BANDHANBNK','MARICO','INDUSINDBK','EICHERMOT','BRITANNIA','DMART','JSWSTEAM','BAJAJFINSV','GRASIM','HEROMOTOCO','CIPLA','DIVISLAB','TECHM','APOLLOHOSP','HAL','PIDILITIND','ADANIENT','SHRIRAMFIN','HAVELLS','TATACONSUM','DLF','AVENUE','SBILIFE','LTIM','ICICIPRULI','ATGL','ICICIGI','MOTHERSON','IEX','VODAFONE','IDEA','HINDALCO','VEDL','ZOMATO','PAGEIND','COALINDIA','POLICYBZR'];
+    const hasIndianTickers = item.tickers.some(t => indianOnly.includes(t));
+    const wordCount = item.headline.split(' ').length;
+    const impactBase = sentiment === 'BULLISH' ? 55 : sentiment === 'BEARISH' ? 55 : 30;
+    const tickerBonus = Math.min(25, item.tickers.length * 8);
+    const lengthBonus = Math.min(10, wordCount * 1.5);
+    const impactScore = Math.min(95, impactBase + tickerBonus + lengthBonus);
+    return {
+      id: `news-${Date.now()}-${idx}`,
+      timestamp: Date.now(),
+      source: item.source,
+      region: hasIndianTickers ? 'INDIAN' : 'INTERNATIONAL' as const,
+      headline: item.headline,
+      summary: item.headline,
+      sentiment,
+      impactScore,
+      tickers: item.tickers,
+      url: item.url,
+    };
+  });
+  return classifiedNews.filter(item => item.headline.length > 10);
+}
+
+async function runNewsCycle(): Promise<void> {
+  if (shuttingDown) return;
+  try {
+    const [yahooNews, marketWatchNews, moneycontrolNews] = await Promise.all([
+      fetchYahooFinanceNews(), fetchMarketWatchNews(), fetchMoneycontrolNews(),
+    ]);
+    const rawItems: { headline: string; source: string; tickers: string[]; url?: string }[] = [];
+    if (yahooNews) { for (const item of yahooNews) rawItems.push({ ...item, headline: sanitizeHeadline(item.headline) }); }
+    if (marketWatchNews) { for (const item of marketWatchNews) rawItems.push({ ...item, headline: sanitizeHeadline(item.headline) }); }
+    if (moneycontrolNews) { for (const item of moneycontrolNews) rawItems.push({ ...item, headline: sanitizeHeadline(item.headline) }); }
+    const classified = classifyAndFormat(rawItems);
+    if (classified.length > 0) markNewsCycle(classified);
+    // Macro shock detection from news
+    for (const item of classified) {
+      if (['Reuters','Bloomberg','Associated Press','CNBC','Financial Times'].includes(item.source)) {
+        const shockKeywords = ['sanctions','crash','war','emergency','bankruptcy','default','crisis','collapse','ban','tariff'];
+        const lower = item.headline.toLowerCase();
+        for (const kw of shockKeywords) {
+          if (lower.includes(kw)) {
+            markMacroShock(true, `${item.source}: ${item.headline.slice(0, 120)}`);
+            return;
+          }
+        }
+      }
+    }
+    if (classified.length > 0) markMacroShock(false, '');
+  } catch (e) { warn(`News cycle error: ${e}`); }
+}
+
+async function runAILearningCycle(): Promise<void> {
+  if (shuttingDown) return;
+  try {
+    const result = await runAdaptiveLearning();
+    markAILearning(`adjusted ${result.adjusted} weights, ${result.newWeights.totalSamples} samples`);
+    log(`AI learning cycle done: ${result.adjusted} weights adjusted`);
+  } catch (e) {
+    warn(`AI learning cycle error: ${e}`);
+    markAILearning(`error: ${e}`);
+  }
+}
+
+// === ML cycle ===
 async function rateLimitedHistory(ticker: string): Promise<OHLC[] | null> {
-  // Check cache first
   const cached = historyCache.get(ticker);
   if (cached && Date.now() - cached.fetchedAt < HISTORY_TTL) return cached.candles;
-
-  // Rate limit: wait if called too soon
   const now = Date.now();
   const elapsed = now - lastHistoryCall;
-  if (elapsed < HISTORY_MIN_INTERVAL) {
-    await new Promise(r => setTimeout(r, HISTORY_MIN_INTERVAL - elapsed));
-  }
+  if (elapsed < HISTORY_MIN_INTERVAL) await new Promise(r => setTimeout(r, HISTORY_MIN_INTERVAL - elapsed));
   lastHistoryCall = Date.now();
-
   try {
     const symbol = tickerToYahoo(ticker);
     const p1 = new Date(); p1.setFullYear(p1.getFullYear() - 2);
     const result = await yf().chart(symbol, { period1: p1, period2: new Date(), interval: '1d', return: 'array' });
     const candles: OHLC[] = [];
     for (const q of result.quotes) {
-      if (q.open != null && q.high != null && q.low != null && q.close != null && q.volume != null) {
+      if (q.open != null && q.high != null && q.low != null && q.close != null && q.volume != null && q.date != null) {
         candles.push({ date: Math.floor(q.date.getTime() / 1000), open: q.open, high: q.high, low: q.low, close: q.close, volume: q.volume });
       }
     }
     if (candles.length > 0) {
-      // LRU eviction
-      if (historyCache.size >= MAX_CACHE_ENTRIES) {
-        const oldest = historyCache.keys().next().value;
-        if (oldest) historyCache.delete(oldest);
-      }
+      if (historyCache.size >= MAX_CACHE_ENTRIES) { const oldest = historyCache.keys().next().value; if (oldest) historyCache.delete(oldest); }
       historyCache.set(ticker, { candles, fetchedAt: Date.now() });
       markHistoryCount(historyCache.size);
     }
     return candles.length > 0 ? candles : null;
-  } catch {
-    return null;
-  }
+  } catch { return null; }
 }
 
 async function runMLCycle(): Promise<void> {
@@ -73,7 +216,6 @@ async function runMLCycle(): Promise<void> {
   log('ML cycle starting...');
   const supabase = getServiceClient();
   let trained = 0, preds = 0;
-
   for (const ticker of ALL_TICKERS) {
     if (shuttingDown) { log('ML cycle aborted — shutting down'); break; }
     try {
@@ -82,17 +224,14 @@ async function runMLCycle(): Promise<void> {
       const history = await fetchPromise;
       activeFetches.delete(fetchPromise);
       if (!history || history.length < 80) continue;
-
       const result = computeModelParams(ticker, history, 5);
       if (!result) continue;
       const model: MLModel = { ...result.model, trainedAt: Date.now() };
       models.set(ticker, model);
       trained++;
-
       const prediction = predictWithModel(model, history);
       if (!prediction) continue;
       preds++;
-
       if (supabase) {
         try {
           const lastPrice = history[history.length - 1].close;
@@ -116,9 +255,8 @@ async function runMLCycle(): Promise<void> {
     } catch { /* ticker skipped */ }
     await new Promise(r => setTimeout(r, 500));
   }
-
   markMLCycle(trained, preds);
-  log(`Cycle done: ${trained} models, ${preds} predictions`);
+  log(`ML cycle done: ${trained} models, ${preds} predictions`);
 }
 
 export function startBackgroundEngine(): void {
@@ -126,21 +264,17 @@ export function startBackgroundEngine(): void {
   started = true;
   markEngineRunning();
 
-  // Guard against listener accumulation on hot reload.
-  // Must catch since process may be mocked in some contexts (instrumentation hook).
   try {
     if (typeof process !== 'undefined' && typeof (process as any).on === 'function') {
       (process as any).on('SIGTERM', gracefulShutdown);
       (process as any).on('SIGINT', gracefulShutdown);
     }
-  } catch { /* process not fully available — e.g. instrumentation hook */ }
+  } catch { /* process not fully available */ }
 
   quoteTimer = setInterval(async () => {
     if (shuttingDown) return;
-    try {
-      await fetchQuotesFromYahoo();
-      markQuote();
-    } catch (e) { warn(`Quote fetch failed: ${e}`); }
+    try { await fetchQuotesFromYahoo(); markQuote(); }
+    catch (e) { warn(`Quote fetch failed: ${e}`); }
   }, 1000);
 
   const scheduleML = () => {
@@ -150,27 +284,40 @@ export function startBackgroundEngine(): void {
       scheduleML();
     }, 5 * 60 * 1000);
   };
-
   mlTimer = setTimeout(async () => {
     try { await runMLCycle(); } catch (e) { warn(`Initial ML cycle error: ${e}`); }
     scheduleML();
   }, 10000);
 
-  log('Engine started');
+  // News cycle every 2 minutes (24/7)
+  newsTimer = setInterval(async () => {
+    if (shuttingDown) return;
+    await runNewsCycle();
+  }, 120000);
+  // Run first news cycle after 5s
+  setTimeout(() => runNewsCycle(), 5000);
+
+  // AI learning cycle every 15 minutes (24/7)
+  aiTimer = setInterval(async () => {
+    if (shuttingDown) return;
+    await runAILearningCycle();
+  }, 900000);
+  // Run first AI learning after 120s
+  setTimeout(() => runAILearningCycle(), 120000);
+
+  log('Engine started — quotes, news, AI learning running 24/7');
 }
 
 function gracefulShutdown(): void {
   if (shuttingDown) return;
   shuttingDown = true;
   log('Shutting down gracefully...');
-
   if (quoteTimer) clearInterval(quoteTimer);
   if (mlTimer) clearTimeout(mlTimer);
-
+  if (newsTimer) clearInterval(newsTimer);
+  if (aiTimer) clearInterval(aiTimer);
   if (activeFetches.size > 0) {
     log(`Waiting for ${activeFetches.size} active fetch(es)...`);
     Promise.allSettled([...activeFetches]).then(() => log('Shutdown complete'));
-  } else {
-    log('Shutdown complete');
-  }
+  } else log('Shutdown complete');
 }
