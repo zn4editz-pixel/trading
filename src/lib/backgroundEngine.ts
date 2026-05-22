@@ -6,7 +6,8 @@ import { computeModelParams, predictWithModel, type MLModel } from './mlEngine';
 import YahooFinance from 'yahoo-finance2';
 import { markEngineRunning, markQuote, markMLCycle, markHistoryCount } from './engineState';
 
-const yahooFinance = new YahooFinance();
+let _yh: InstanceType<typeof YahooFinance> | null = null;
+function yf() { if (!_yh) _yh = new YahooFinance(); return _yh; }
 const models = new Map<string, MLModel>();
 
 // History cache with LRU eviction
@@ -45,7 +46,7 @@ async function rateLimitedHistory(ticker: string): Promise<OHLC[] | null> {
   try {
     const symbol = tickerToYahoo(ticker);
     const p1 = new Date(); p1.setFullYear(p1.getFullYear() - 2);
-    const result = await yahooFinance.chart(symbol, { period1: p1, period2: new Date(), interval: '1d', return: 'array' });
+    const result = await yf().chart(symbol, { period1: p1, period2: new Date(), interval: '1d', return: 'array' });
     const candles: OHLC[] = [];
     for (const q of result.quotes) {
       if (q.open != null && q.high != null && q.low != null && q.close != null && q.volume != null) {
@@ -125,15 +126,14 @@ export function startBackgroundEngine(): void {
   started = true;
   markEngineRunning();
 
-  // Guard against listener accumulation on hot reload
-  // Bracket notation to avoid Turbopack edge-runtime static analysis
-  const p = process as unknown as Record<string, unknown>;
-  const listenerCount = p['listenerCount'] as ((e: string) => number) | undefined;
-  const on = p['on'] as ((e: string, fn: () => void) => void) | undefined;
-  if (typeof listenerCount === 'function' && listenerCount('SIGTERM') === 0 && typeof on === 'function') {
-    on('SIGTERM', gracefulShutdown);
-    on('SIGINT', gracefulShutdown);
-  }
+  // Guard against listener accumulation on hot reload.
+  // Must catch since process may be mocked in some contexts (instrumentation hook).
+  try {
+    if (typeof process !== 'undefined' && typeof (process as any).on === 'function') {
+      (process as any).on('SIGTERM', gracefulShutdown);
+      (process as any).on('SIGINT', gracefulShutdown);
+    }
+  } catch { /* process not fully available — e.g. instrumentation hook */ }
 
   quoteTimer = setInterval(async () => {
     if (shuttingDown) return;

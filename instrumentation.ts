@@ -1,4 +1,4 @@
-import { validateEnv } from './lib/env';
+import { validateEnv } from './src/lib/env';
 
 export async function register() {
   const missing = validateEnv();
@@ -7,6 +7,6 @@ export async function register() {
     console.error('[Instrumentation] App will start but some features may not work');
   }
 
-  const { startBackgroundEngine } = await import('./lib/backgroundEngine');
+  const { startBackgroundEngine } = await import('./src/lib/backgroundEngine');
   startBackgroundEngine();
 }

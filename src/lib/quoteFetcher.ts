@@ -1,8 +1,10 @@
 import YahooFinance from 'yahoo-finance2';
 import { NIFTY_TICKERS, INTERNATIONAL_TICKERS, INDEX_SYMBOLS, tickerToYahoo } from '@/lib/marketConfig';
 
-const yahooFinance = new YahooFinance();
 const STOCK_SYMBOLS = [...NIFTY_TICKERS.map(t => tickerToYahoo(t)), ...INTERNATIONAL_TICKERS.map(t => tickerToYahoo(t))];
+
+let _yh: InstanceType<typeof YahooFinance> | null = null;
+function yf() { if (!_yh) _yh = new YahooFinance(); return _yh!; }
 
 export interface QuoteEntry {
   price: number; change: number | null; changePercent: number | null;
@@ -20,7 +22,7 @@ export interface QuotesResult {
 
 export async function fetchQuotesFromYahoo(): Promise<QuotesResult> {
   const allSymbols = [...STOCK_SYMBOLS, ...INDEX_SYMBOLS];
-  const result = await yahooFinance.quote(allSymbols);
+  const result = await yf().quote(allSymbols);
   const quotes = Array.isArray(result) ? result : [result];
   const stocks: Record<string, QuoteEntry> = {};
   const indices: Record<string, QuoteEntry> = {};
