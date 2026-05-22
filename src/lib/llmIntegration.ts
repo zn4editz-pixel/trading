@@ -26,7 +26,7 @@ const CACHE_TTL = 300000;
 const analysisCache = new Map<string, { result: LLMNewsAnalysis; cachedAt: number }>();
 const explanationCache = new Map<string, { result: LLMExplanation; cachedAt: number }>();
 
-function getApiConfig(): { key: string; url: string; model: string } | null {
+export function getApiConfig(): { key: string; url: string; model: string } | null {
   const key = process.env.OPENAI_API_KEY || process.env.LLM_API_KEY || '';
   const url = process.env.LLM_API_URL || 'https://api.groq.com/openai/v1/chat/completions';
   const model = process.env.LLM_MODEL || 'llama-3.3-70b-versatile';
@@ -37,6 +37,9 @@ function getApiConfig(): { key: string; url: string; model: string } | null {
 async function callLLM(systemPrompt: string, userPrompt: string, maxTokens = 300): Promise<{ content: string | null; error: string | null }> {
   const config = getApiConfig();
   if (!config) return { content: null, error: 'No API key configured' };
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 20000);
 
   try {
     const res = await fetch(config.url, {
@@ -54,7 +57,7 @@ async function callLLM(systemPrompt: string, userPrompt: string, maxTokens = 300
         max_tokens: maxTokens,
         temperature: 0.3,
       }),
-      signal: AbortSignal.timeout(20000),
+      signal: controller.signal,
     });
     if (!res.ok) {
       const errText = await res.text().catch(() => '');
@@ -69,6 +72,8 @@ async function callLLM(systemPrompt: string, userPrompt: string, maxTokens = 300
     const errMsg = `Fetch error: ${e}`;
     console.warn(`[LLM] ${errMsg}`);
     return { content: null, error: errMsg };
+  } finally {
+    clearTimeout(timer);
   }
 }
 

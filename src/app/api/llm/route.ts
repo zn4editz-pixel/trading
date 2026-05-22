@@ -19,6 +19,28 @@ export async function POST(req: Request) {
   const { analyzeNewsWithLLM, generateLLMExplanation } = await import('@/lib/llmIntegration');
 
   try {
+    if (body.action === 'test') {
+      // Direct fetch test to see real error
+      const { getApiConfig } = await import('@/lib/llmIntegration');
+      const config = getApiConfig();
+      if (!config) return NextResponse.json({ error: 'No LLM config available', envKeySet: !!apiKey }, { status: 502 });
+      try {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 20000);
+        const testRes = await fetch(config.url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${config.key}` },
+          body: JSON.stringify({ model: config.model, messages: [{ role: 'user', content: 'Say hello in one word' }], max_tokens: 10 }),
+          signal: controller.signal,
+        });
+        clearTimeout(timer);
+        const testBody = await testRes.text();
+        return NextResponse.json({ ok: testRes.ok, status: testRes.status, bodyPreview: testBody.slice(0, 300), url: config.url, model: config.model, keyPrefix: config.key.slice(0, 8) + '...' });
+      } catch (e) {
+        return NextResponse.json({ error: String(e), url: config.url, model: config.model, keyPrefix: config.key.slice(0, 8) + '...' }, { status: 502 });
+      }
+    }
+
     if (body.action === 'analyze-news' && body.headline) {
       const result = await analyzeNewsWithLLM(body.headline, body.source || '', body.tickers || []);
       if (!result) return NextResponse.json({ error: 'LLM analysis returned no result. Check server logs for details.' }, { status: 502 });
