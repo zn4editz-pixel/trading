@@ -32,7 +32,7 @@ export function addStreamClient(id: string, controller: SSEController): void {
   clients.set(id, controller);
   markSSEClients(clients.size);
   if (clients.size === 1) {
-    broadcastTimer = setInterval(broadcast, 5000); // 5s broadcast, no fetch
+    broadcastTimer = setInterval(broadcast, 1000); // 1s broadcast from engine cache
     broadcast();
   }
 }

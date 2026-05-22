@@ -318,7 +318,7 @@ function WorkspaceView() {
         )}
 
         {/* Title bar */}
-        <div className="flex items-center flex-wrap justify-between gap-2 border-b border-slate-800 pb-2 sm:pb-3 mb-4 sm:mb-5">
+          <div className="flex items-center flex-wrap justify-between gap-2 border-b border-slate-800 pb-2 sm:pb-3 mb-4 sm:mb-5">
           <div className="min-w-0">
             <h1 className="text-base sm:text-lg md:text-xl font-bold tracking-tight text-white font-mono truncate">
               {view === 'overview' ? '📊 Dashboard Overview' :
@@ -329,8 +329,8 @@ function WorkspaceView() {
                view === 'prices' ? '💰 Live Market Prices' : '📊 Dashboard'}
             </h1>
             <div className="flex items-center gap-1.5 sm:gap-2 mt-0.5">
-              <span className="text-[7px] sm:text-[9px] text-slate-500 font-mono">Real Yahoo Finance · Updates 10s</span>
-              <span className="hidden sm:inline text-[8px] text-slate-600 font-mono">{time}</span>
+              <span className="text-[7px] sm:text-[9px] text-slate-500 font-mono">Real Yahoo Finance · Updates 1s</span>
+              <span className="text-[8px] text-slate-600 font-mono">{time}</span>
             </div>
           </div>
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">

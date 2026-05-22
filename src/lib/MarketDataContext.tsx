@@ -164,16 +164,16 @@ export function MarketDataProvider({ children }: { children: React.ReactNode }) 
     }
   }, []);
 
-  // Throttled polling: 3s (was 1s), 5s when hidden
+  // Real-time polling: 1s from engine cache (no external API calls)
   useEffect(() => {
     let timer: ReturnType<typeof setInterval>;
     const startPoll = (ms: number) => {
       clearInterval(timer);
       timer = setInterval(() => fetchQuotes(), ms);
     };
-    startPoll(3000);
+    startPoll(1000);
     fetchQuotes();
-    const onVisChange = () => { startPoll(document.hidden ? 5000 : 3000); };
+    const onVisChange = () => { startPoll(document.hidden ? 2000 : 1000); };
     document.addEventListener('visibilitychange', onVisChange);
     return () => {
       clearInterval(timer);
