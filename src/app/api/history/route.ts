@@ -21,7 +21,7 @@ export async function GET(request: Request) {
     const period1 = new Date(now);
     period1.setFullYear(period1.getFullYear() - yearsBack);
 
-    const validIntervals = ['1d', '1wk', '1mo', '1m', '5m', '15m', '1h'];
+    const validIntervals = ['1d', '1wk', '1mo', '1m', '5m', '15m', '1h', '4h'];
     const yahooInterval = validIntervals.includes(interval) ? interval : '1d';
 
     const result = await yahooFinance.chart(symbol, {
@@ -33,7 +33,7 @@ export async function GET(request: Request) {
 
     const candles: OHLC[] = [];
     for (const q of result.quotes) {
-      if (q.open != null && q.high != null && q.low != null && q.close != null && q.volume != null) {
+      if (q.open != null && q.high != null && q.low != null && q.close != null && q.volume != null && q.date != null) {
         candles.push({
           date: Math.floor(q.date.getTime() / 1000),
           open: q.open,

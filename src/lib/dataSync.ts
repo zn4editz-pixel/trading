@@ -77,6 +77,7 @@ export async function initializeDatabase(): Promise<void> {
     logInfo('Storage', 'Initializing Supabase storage...');
     try {
       const supabase = getSupabase();
+      if (!supabase) { logWarn('Storage', 'Supabase not available'); return; }
       // Verify connection
       const { error } = await supabase.from('ai_knowledge').select('id').limit(1);
       if (error) {

@@ -33,12 +33,18 @@ async function fetchYahooFinanceNews(): Promise<{ headline: string; source: stri
     });
     if (!res.ok) return null;
     const data = await res.json();
-    if (!data?.main || !Array.isArray(data.main)) return null;
-    return data.main.slice(0, 30).map((item: Record<string, unknown>) => ({
-      headline: typeof item.title === 'string' ? item.title : '',
-      source: typeof (item.provider as Record<string, unknown>)?.displayName === 'string' ? (item.provider as Record<string, unknown>).displayName as string : typeof item.publisher === 'string' ? item.publisher : 'Yahoo Finance',
-      tickers: (Array.isArray(item.relatedTickers) ? (item.relatedTickers as string[]) : []).map((t: string) => t.replace('.NS', '')).filter((t: string) => ALL_TICKERS.includes(t)),
-      url: typeof ((item.clickThroughUrl as Record<string, unknown>)?.url) === 'string' ? (item.clickThroughUrl as Record<string, unknown>).url as string : typeof item.link === 'string' ? item.link : undefined,
+    const rawItems: Record<string, unknown>[] | undefined =
+      (Array.isArray(data?.main) ? data.main : undefined) ??
+      (Array.isArray(data?.items) ? data.items : undefined) ??
+      (Array.isArray(data?.data) ? data.data : undefined) ??
+      (Array.isArray(data) ? data : undefined) ??
+      null;
+    if (!rawItems) return null;
+    return rawItems.slice(0, 30).map((item: Record<string, unknown>) => ({
+      headline: typeof item.title === 'string' ? item.title : typeof item.headline === 'string' ? item.headline : '',
+      source: typeof item.publisher === 'string' ? item.publisher : 'Yahoo Finance',
+      tickers: (Array.isArray(item.relatedTickers) ? item.relatedTickers : []).map((t: unknown) => String(t).replace('.NS', '')).filter((t: string) => ALL_TICKERS.includes(t)),
+      url: typeof item.link === 'string' ? item.link : typeof item.url === 'string' ? item.url : undefined,
     })).filter((item: { headline: string }) => item.headline.length > 10 && !isDuplicate(item.headline));
     } catch (e) {
     console.warn('[News] Yahoo Finance fetch failed:', e);

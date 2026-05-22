@@ -22,6 +22,7 @@ async function fetchWeightsFromCloud(): Promise<IndicatorWeightSet | null> {
   if (!isSupabaseActive()) return null;
   try {
     const supabase = getSupabase();
+    if (!supabase) return null;
     const { data, error } = await supabase
       .from('ai_evolution_logs')
       .select('weights, default_weight, total_samples, recorded_at')
@@ -231,6 +232,7 @@ export async function runAdaptiveLearning(): Promise<{ adjusted: number; newWeig
   if (isSupabaseActive()) {
     try {
       const supabase = getSupabase();
+      if (!supabase) throw new Error('Supabase not available');
       const { data } = await supabase
         .from('resolved_predictions_archive')
         .select('ticker, direction, result, rsi, adx, confidence')

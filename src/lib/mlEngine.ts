@@ -454,7 +454,12 @@ export interface MLModel {
 
 const MODEL_STORAGE_KEY = 'opencode_ml_models';
 
+function isBrowser(): boolean {
+  return typeof window !== 'undefined' && typeof localStorage !== 'undefined';
+}
+
 export function loadModels(): Record<string, MLModel> {
+  if (!isBrowser()) return {};
   try {
     const raw = localStorage.getItem(MODEL_STORAGE_KEY);
     if (raw) return JSON.parse(raw);
@@ -463,6 +468,7 @@ export function loadModels(): Record<string, MLModel> {
 }
 
 export function saveModels(models: Record<string, MLModel>): void {
+  if (!isBrowser()) return;
   try {
     localStorage.setItem(MODEL_STORAGE_KEY, JSON.stringify(models));
   } catch { /* ignore */ }

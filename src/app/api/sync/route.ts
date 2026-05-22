@@ -35,10 +35,10 @@ export async function POST(req: Request) {
   const MAX_EXPERIENCE = 1000;
 
   if (Array.isArray(body.predictions) && body.predictions.length > 0) {
-    const batch = body.predictions.slice(0, MAX_PREDICTIONS) as JsonRecord[];
+      const batch = body.predictions.slice(0, MAX_PREDICTIONS) as JsonRecord[];
     const { error } = await serviceClient.from('predictions').upsert(
       batch.map((p: JsonRecord) => ({
-        id: p.id as string,
+        id: String(p.id ?? ''),
         ticker: p.ticker as string,
         direction: p.direction as string,
         confidence: (p.confidence as number) || 30,
@@ -132,7 +132,7 @@ export async function GET(req: Request) {
     else result.predictions = data;
   }
   if (wantAll || sections.includes('ml_models')) {
-    const { data, error } = await serviceClient.from('ml_models').select('*');
+    const { data, error } = await serviceClient.from('ml_models').select('*').limit(200);
     if (error) result.mlModelsError = error.message;
     else result.ml_models = data;
   }

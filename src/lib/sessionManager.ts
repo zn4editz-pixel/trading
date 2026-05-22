@@ -173,6 +173,7 @@ export async function loginWithSupabase(email: string, password: string): Promis
   if (isSupabaseActive()) {
     try {
       const supabase = getSupabase();
+      if (!supabase) throw new Error('Supabase not configured');
       const { data, error } = await supabase.auth.signInWithPassword({ email, password });
       if (error) {
         supabaseError = error.message;
@@ -200,6 +201,7 @@ export async function logoutFromSupabase(): Promise<void> {
   if (isSupabaseActive()) {
     try {
       const supabase = getSupabase();
+      if (!supabase) return;
       await supabase.auth.signOut();
     } catch (e) { logWarn('Auth', 'Supabase signOut failed', e); }
   }
@@ -210,6 +212,7 @@ export async function getSupabaseSession() {
   if (!isSupabaseActive()) return null;
   try {
     const supabase = getSupabase();
+    if (!supabase) return null;
     const { data: { session } } = await supabase.auth.getSession();
     return session;
   } catch { return null; }
@@ -222,6 +225,7 @@ export async function checkSupabaseUser(): Promise<{ authenticated: boolean; ema
   }
   try {
     const supabase = getSupabase();
+    if (!supabase) return { authenticated: false };
     const { data: { user } } = await supabase.auth.getUser();
     return { authenticated: !!user, email: user?.email };
   } catch {
