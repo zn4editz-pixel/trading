@@ -26,6 +26,11 @@ const CACHE_TTL = 300000;
 const analysisCache = new Map<string, { result: LLMNewsAnalysis; cachedAt: number }>();
 const explanationCache = new Map<string, { result: LLMExplanation; cachedAt: number }>();
 
+function stripMarkdownCodeBlock(s: string): string {
+  const m = s.match(/```(?:json)?\s*([\s\S]*?)```/);
+  return m ? m[1].trim() : s;
+}
+
 export function getApiConfig(): { key: string; url: string; model: string } | null {
   const key = process.env.OPENAI_API_KEY || process.env.LLM_API_KEY || '';
   const url = process.env.LLM_API_URL || 'https://api.groq.com/openai/v1/chat/completions';
@@ -66,7 +71,10 @@ async function callLLM(systemPrompt: string, userPrompt: string, maxTokens = 300
       return { content: null, error: errMsg };
     }
     const data = await res.json();
-    const content = data.choices?.[0]?.message?.content?.trim() || null;
+    let content = data.choices?.[0]?.message?.content?.trim() || null;
+    if (content) {
+      content = stripMarkdownCodeBlock(content);
+    }
     return { content, error: content ? null : 'Empty response' };
   } catch (e) {
     const errMsg = `Fetch error: ${e}`;
