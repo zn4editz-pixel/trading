@@ -1,7 +1,7 @@
 'use client';
 import React, { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
-import { loginWithSupabase, createSessionCookie, logActivity, validateGuestCode } from '@/lib/sessionManager';
+import { createSessionCookie, logActivity, validateGuestCode } from '@/lib/sessionManager';
 
 export default function LoginPage() {
   const [email, setEmail] = useState('');
@@ -36,23 +36,12 @@ export default function LoginPage() {
         return;
       }
 
-      if (demoMode) {
-        setLoading(false);
-        const session = { email, loginTime: Date.now(), expiresAt: Date.now() + 4 * 60 * 60 * 1000, role: 'admin' as const };
-        createSessionCookie(session);
-        logActivity('login', 'Admin login via demo mode');
-        router.push('/dashboard');
-        router.refresh();
-        return;
-      }
-
-      const result = await loginWithSupabase(email, password);
-      if (result.success) {
-        router.push('/dashboard');
-        router.refresh();
-      } else {
-        setErr(result.error || 'Login failed. Check your credentials.');
-      }
+      // API validated credentials — set cookie directly
+      const session = { email, loginTime: Date.now(), expiresAt: Date.now() + 4 * 60 * 60 * 1000, role: 'admin' as const };
+      createSessionCookie(session);
+      logActivity('login', demoMode ? 'demo-mode' : 'admin');
+      router.push('/dashboard');
+      router.refresh();
     } catch {
       setErr('Authentication service unavailable. Please try again.');
     } finally {

@@ -55,8 +55,8 @@ const GUEST_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const EPOCH_BASE_MS = 1672531200000; // Jan 1 2023 00:00 UTC
 
 function getGuestSecret(): string {
-  const secret = process.env.NEXT_PUBLIC_ADMIN_EMAIL;
-  if (!secret) throw new Error('Guest code system requires ADMIN_EMAIL environment variable');
+  const secret = process.env.NEXT_PUBLIC_ADMIN_EMAIL || process.env.ADMIN_EMAIL;
+  if (!secret) throw new Error('Guest code system requires ADMIN_EMAIL or NEXT_PUBLIC_ADMIN_EMAIL environment variable');
   return secret;
 }
 
