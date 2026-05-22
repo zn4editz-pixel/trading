@@ -69,7 +69,7 @@ export interface DailyRecommendation {
 const STORAGE_KEY = 'ai-experience-engine';
 const MAX_RECORDS = 2000;
 
-function loadRecords(): ExperienceRecord[] {
+export function loadRecords(): ExperienceRecord[] {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     return raw ? JSON.parse(raw) : [];
