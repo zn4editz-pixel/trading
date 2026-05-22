@@ -5,11 +5,11 @@ const yahooFinance = new YahooFinance();
 
 const STOCK_SYMBOLS = [...NIFTY_TICKERS.map(t => tickerToYahoo(t)), ...INTERNATIONAL_TICKERS.map(t => tickerToYahoo(t))];
 
-// 60-second SWR (Stale-While-Revalidate) cache
+// 5-second SWR (Stale-While-Revalidate) cache — near real-time
 const cache: { data: Response | null; timestamp: number; promise: Promise<Response> | null } = {
   data: null, timestamp: 0, promise: null,
 };
-const CACHE_TTL = 60_000; // 60 seconds
+const CACHE_TTL = 5_000; // 5 seconds for real-time updates
 
 export async function GET() {
   const now = Date.now();

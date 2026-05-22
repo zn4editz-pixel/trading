@@ -152,8 +152,7 @@ export default function AIAnalyticsHub({ marketMode }: { marketMode: 'INDIAN' | 
   const handleModelResult = useCallback((result: ModelWorkerResult) => {
     if (result.model) {
       const models = loadModels();
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      models[result.ticker] = result.model as any;
+      models[result.ticker] = result.model as MLModel;
       saveModels(models);
     }
     modelTrainingSentRef.current.delete(result.ticker);

@@ -115,15 +115,11 @@ const supabaseAdapter: StorageAdapter = {
           strongest_indicators: (row.strongestIndicators as string[]) || [],
           conflicting_indicators: (row.conflictingIndicators as string[]) || [],
         }));
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        (async () => { try { await (supabase as any).from('predictions').upsert(toInsert as any); } catch (e) { logError('Storage', 'Supabase predictions upsert failed', e); } })();
+        (async () => { try { await (supabase as any).from('predictions').upsert(toInsert); } catch (e) { logError('Storage', 'Supabase predictions upsert failed', e); } })();
       } else if (table === 'ai_evolution_logs') {
-        // Indicator weights snapshot
         const w = value as Record<string, unknown>;
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        (async () => { try { await (supabase as any).from('ai_evolution_logs').insert({ weights: w.weights, default_weight: w.defaultWeight, total_samples: w.totalSamples, recorded_at: w.lastUpdated as number || Date.now() } as any); } catch (e) { logError('Storage', 'Supabase evolution log insert failed', e); } })();
+        (async () => { try { await (supabase as any).from('ai_evolution_logs').insert({ weights: w.weights, default_weight: w.defaultWeight, total_samples: w.totalSamples, recorded_at: w.lastUpdated as number || Date.now() }); } catch (e) { logError('Storage', 'Supabase evolution log insert failed', e); } })();
       } else if (table === 'resolved_predictions_archive' && Array.isArray(value)) {
-        // Bulk insert resolved prediction records
         const rows = value as Record<string, unknown>[];
         const toInsert = rows.map((row: Record<string, unknown>) => ({
           prediction_id: row.predictionId as string,
@@ -146,8 +142,7 @@ const supabaseAdapter: StorageAdapter = {
           resolved_at: row.resolvedAt as number || Date.now(),
           archived_at: Date.now(),
         }));
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        (async () => { try { await (supabase as any).from('resolved_predictions_archive').upsert(toInsert as any); } catch (e) { logError('Storage', 'Supabase archive upsert failed', e); } })();
+        (async () => { try { await (supabase as any).from('resolved_predictions_archive').upsert(toInsert); } catch (e) { logError('Storage', 'Supabase archive upsert failed', e); } })();
       }
     } catch (e) { logError('Storage', 'Supabase sync failed', e); }
   },

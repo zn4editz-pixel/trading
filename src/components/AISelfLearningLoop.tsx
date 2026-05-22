@@ -62,8 +62,7 @@ export default function AISelfLearningLoop() {
                   created_at: p.createdAt, resolved_at: p.resolvedAt || Date.now(), archived_at: Date.now(),
                 }));
               if (toInsert.length > 0) {
-                // eslint-disable-next-line @typescript-eslint/no-explicit-any
-                await supabase.from('resolved_predictions_archive').upsert(toInsert as any);
+                await (supabase.from('resolved_predictions_archive') as any).upsert(toInsert);
               }
             }
             await runAdaptiveLearning();

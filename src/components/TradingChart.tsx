@@ -21,8 +21,8 @@ const TIMEFRAME_GROUPS = [
 ];
 
 const REFRESH_MS: Record<string, number> = {
-  '1m': 15_000, '5m': 20_000, '15m': 30_000, '1h': 60_000,
-  '4h': 120_000, '1d': 60_000, '1wk': 300_000, '1mo': 300_000,
+  '1m': 5_000, '5m': 10_000, '15m': 15_000, '1h': 30_000,
+  '4h': 60_000, '1d': 30_000, '1wk': 120_000, '1mo': 120_000,
 };
 
 function makeSearchOptions(query: string): StockOption[] {
@@ -373,8 +373,8 @@ export default function TradingChart() {
               <div className="hidden md:block text-slate-500">Vol: {(ohlc.volume / 1e6).toFixed(2)}M</div>
               {lastUpdated > 0 && (
                 <div className="hidden lg:flex items-center gap-1 text-[7px] text-slate-600">
-                  <span className={`h-1 w-1 rounded-full ${Date.now() - lastUpdated < 30000 ? 'bg-emerald-500 animate-pulse' : 'bg-slate-600'}`} />
-                  {Math.round((Date.now() - lastUpdated) / 1000)}s ago
+                  <span className={`h-1 w-1 rounded-full ${Date.now() - lastUpdated < 10000 ? 'bg-emerald-500 animate-pulse' : 'bg-slate-600'}`} />
+                  {Date.now() - lastUpdated < 1000 ? 'now' : `${Math.round((Date.now() - lastUpdated) / 1000)}s ago`}
                 </div>
               )}
             </>
@@ -392,9 +392,9 @@ export default function TradingChart() {
               {ta.rsi > 60 ? 'Bullish' : ta.rsi < 40 ? 'Bearish' : 'Neutral'} ({ta.rsi.toFixed(0)})
             </span>
           )}
-          <div className={`flex items-center gap-1.5 text-[8px] font-mono px-2 py-0.5 rounded-full border ${connectionStatus === 'live' ? 'text-emerald-400 bg-emerald-950/30 border-emerald-900/50' : 'text-slate-500 bg-slate-950/30 border-slate-800'}`}>
-            <span className={`h-1.5 w-1.5 rounded-full ${Date.now() - lastUpdated < 60000 ? 'bg-emerald-500 animate-pulse' : connectionStatus === 'live' ? 'bg-emerald-500' : 'bg-slate-600'}`} />
-            {Date.now() - lastUpdated < 60000 ? 'RT' : connectionStatus === 'live' ? 'LIVE' : connectionStatus.toUpperCase()}
+          <div className={`flex items-center gap-1.5 text-[8px] font-mono px-2 py-0.5 rounded-full border ${Date.now() - lastUpdated < 15000 ? 'text-emerald-400 bg-emerald-950/30 border-emerald-900/50' : 'text-slate-500 bg-slate-950/30 border-slate-800'}`}>
+            <span className={`h-1.5 w-1.5 rounded-full ${Date.now() - lastUpdated < 15000 ? 'bg-emerald-500 animate-pulse' : connectionStatus === 'live' ? 'bg-emerald-500' : 'bg-slate-600'}`} />
+            {Date.now() - lastUpdated < 5000 ? '◉ LIVE' : Date.now() - lastUpdated < 15000 ? 'RT' : Date.now() - lastUpdated < 60000 ? 'LIVE' : connectionStatus.toUpperCase()}
           </div>
         </div>
       </div>

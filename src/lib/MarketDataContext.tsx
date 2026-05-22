@@ -148,7 +148,7 @@ export function MarketDataProvider({ children }: { children: React.ReactNode }) 
       setIsLive(true);
       setConnectionStatus('live');
       failCount.current = 0;
-    } catch (_) { // eslint-disable-line @typescript-eslint/no-unused-vars
+    } catch {
       failCount.current++;
       if (failCount.current >= 3) {
         setIsLive(false);
@@ -158,14 +158,25 @@ export function MarketDataProvider({ children }: { children: React.ReactNode }) 
       }
     }
   }, []);
-  /* eslint-enable @typescript-eslint/no-explicit-any */
 
-  // Fetch real data every 10 seconds
+  // Fetch real data every 3 seconds for real-time updates (5s when tab hidden)
   useEffect(() => {
-    const timer = setInterval(fetchQuotes, 10000);
-    /* eslint-disable-next-line react-hooks/set-state-in-effect */
+    let timer: ReturnType<typeof setInterval>;
+    const startPolling = (ms: number) => {
+      clearInterval(timer);
+      timer = setInterval(fetchQuotes, ms);
+    };
+    startPolling(3000);
     fetchQuotes();
-    return () => clearInterval(timer);
+
+    const onVisChange = () => {
+      startPolling(document.hidden ? 5000 : 3000);
+    };
+    document.addEventListener('visibilitychange', onVisChange);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisChange);
+    };
   }, [fetchQuotes]);
 
   // Manage drift timer: only runs when isLive is true, freezes when disconnected
@@ -205,7 +216,7 @@ export function MarketDataProvider({ children }: { children: React.ReactNode }) 
           }
           return next;
         });
-      }, 10000);
+      }, 3000);
     }
 
     if (isLive) {
