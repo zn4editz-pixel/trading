@@ -80,7 +80,7 @@ export function getEngineState(): EngineHealth { return state; }
 
 const MAX_NEWS_ITEMS = 50;
 
-export function markEngineRunning() { state.running = true; state.startedAt = Date.now(); }
+export function markEngineRunning() { state.running = true; state.startedAt = Date.now(); (globalThis as any).__engineRunning = true; (globalThis as any).__engineStateRef = state; }
 export function markQuote(payload?: string) { state.lastQuote = Date.now(); if (payload) state.quotesPayload = payload; state.cycleCounters.quotes++; }
 export function markMLCycle(trained: number, stored: number) {
   state.lastMLCycle = Date.now();

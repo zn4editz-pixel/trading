@@ -6,7 +6,8 @@ export const runtime = 'nodejs';
 
 export async function GET() {
   const now = Date.now();
-  const engine = getEngineState();
+  // Use globalThis ref if available (avoids module instance mismatch with instrumentation.ts)
+  const engine = (globalThis as any).__engineStateRef || getEngineState();
   const uptime = process.uptime();
   const quoteAge = engine.lastQuote ? now - engine.lastQuote : -1;
   const mlAge = engine.lastMLCycle ? now - engine.lastMLCycle : -1;
