@@ -32,10 +32,11 @@ export function tickerToYahoo(ticker: string): string {
   return `${ticker}.NS`;
 }
 
+const _yahooToTickerMap: Record<string, string> = {};
+for (const t of NIFTY_TICKERS) _yahooToTickerMap[`${t}.NS`] = t;
+
 export function yahooToTicker(yahooSym: string): string {
-  const mapped: Record<string, string> = {};
-  for (const t of NIFTY_TICKERS) mapped[`${t}.NS`] = t;
-  return mapped[yahooSym] || yahooSym;
+  return _yahooToTickerMap[yahooSym] || yahooSym;
 }
 
 // All tickers combined
