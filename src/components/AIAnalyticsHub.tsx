@@ -512,6 +512,7 @@ export default function AIAnalyticsHub({ marketMode }: { marketMode: 'INDIAN' | 
     // Record predictions to central trust store — hash-deduped
     let recordHash = '';
     const storeRecords: Parameters<typeof addPredictions>[0] = [];
+    const { overall: overallSentiment, byTicker: sentimentByTicker } = getAggregatedSentiment(48);
     for (const p of newPredictions) {
       if (p.targetPrice <= 0 || p.entryPrice <= 0) continue;
       const dw = newDailyWeekly[p.ticker];
@@ -523,7 +524,7 @@ export default function AIAnalyticsHub({ marketMode }: { marketMode: 'INDIAN' | 
         direction: p.direction, bullishProb: p.bullishProb, bearishProb: p.bearishProb,
         confidence: p.confidence, entryPrice: p.entryPrice, targetPrice: p.targetPrice,
         expectedVolatility: p.volatilityRisk, marketCondition: marketConditionRef.current?.description || '',
-        regime: p.regime, sentimentScore: 50,
+        regime: p.regime, sentimentScore: sentimentByTicker[p.ticker] ?? overallSentiment ?? 50,
         taSnapshot: ta ? {
           rsi: ta.rsi, macd: ta.macd.line, adx: ta.adx,
           bollingerWidth: ta.bollinger.width, atr: ta.atr,
@@ -551,7 +552,7 @@ export default function AIAnalyticsHub({ marketMode }: { marketMode: 'INDIAN' | 
         bearishProb: dw.daily.direction === 'BEARISH' ? 65 : 35,
         confidence: dw.daily.confidence, entryPrice: price, targetPrice: dw.daily.targetPrice,
         expectedVolatility: 30, marketCondition: marketConditionRef.current?.description || '',
-        regime: '', sentimentScore: 50,
+        regime: '', sentimentScore: sentimentByTicker[ticker] ?? overallSentiment ?? 50,
         taSnapshot: ta ? {
           rsi: ta.rsi, macd: ta.macd.line, adx: ta.adx,
           bollingerWidth: ta.bollinger.width, atr: ta.atr,
@@ -583,7 +584,7 @@ export default function AIAnalyticsHub({ marketMode }: { marketMode: 'INDIAN' | 
         bearishProb: hp.direction === 'BEARISH' ? 60 : 35,
         confidence: hp.confidence, entryPrice: price, targetPrice: hp.targetPrice,
         expectedVolatility: 25, marketCondition: marketConditionRef.current?.description || '',
-        regime: '', sentimentScore: 50,
+        regime: '', sentimentScore: sentimentByTicker[ticker] ?? overallSentiment ?? 50,
         taSnapshot: ta ? {
           rsi: ta.rsi, macd: ta.macd.line, adx: ta.adx,
           bollingerWidth: ta.bollinger.width, atr: ta.atr,

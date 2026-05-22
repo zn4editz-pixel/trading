@@ -4,6 +4,7 @@ import { useMarketData, type QuoteData } from '@/lib/MarketDataContext';
 import { calculateIndicators, generatePrediction, buildCandleHistory, type PredictionScore } from '@/lib/technicalAnalysis';
 import { addPredictions, getExpiryDate } from '@/lib/predictionStore';
 import { ALL_TICKERS, INTERNATIONAL_TICKERS, getTickerName } from '@/lib/marketConfig';
+import { getAggregatedSentiment } from '@/lib/newsStore';
 
 interface DayPrediction {
   date: string; day: string; time: string; ticker: string; name: string;
@@ -117,6 +118,7 @@ export default function WeeklyPredictions() {
     for (const p of allPreds) hash += `${p.ticker}|${p.entry.toFixed(2)}|${p.target.toFixed(2)}|${p.confidence},`;
     if (hash === lastWeeklyHashRef.current) return;
     lastWeeklyHashRef.current = hash;
+    const { overall: sentimentOverall } = getAggregatedSentiment(72);
     addPredictions(allPreds.map(p => ({
       ticker: p.ticker, name: p.name, source: 'WEEKLY_PREDICTIONS' as const,
       predictionType: 'WEEKLY' as const, direction: p.direction,
@@ -124,7 +126,7 @@ export default function WeeklyPredictions() {
       bearishProb: p.direction === 'BEARISH' ? 70 : p.direction === 'BULLISH' ? 30 : 50,
       confidence: p.confidence, entryPrice: p.entry, targetPrice: p.target,
       stopLoss: p.stopLoss, expectedVolatility: 35, marketCondition: '',
-      regime: '', sentimentScore: 50, taSnapshot: null,
+      regime: '', sentimentScore: sentimentOverall ?? 50, taSnapshot: null,
       reasoning: [p.catalyst, p.reasoning],
       targetDate: now, expiryDate: getExpiryDate('WEEKLY'),
     })));
