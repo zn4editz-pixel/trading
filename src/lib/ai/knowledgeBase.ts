@@ -45,8 +45,7 @@ async function pushWeightsToCloud(ws: IndicatorWeightSet): Promise<void> {
   if (!isSupabaseActive()) return;
   try {
     const supabase = getSupabase();
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    await supabase.from('ai_evolution_logs').insert({ weights: ws.weights, default_weight: ws.defaultWeight, total_samples: ws.totalSamples, recorded_at: Date.now() } as any);
+    await (supabase.from('ai_evolution_logs') as any).insert({ weights: ws.weights, default_weight: ws.defaultWeight, total_samples: ws.totalSamples, recorded_at: Date.now() });
   } catch { /* fire-and-forget */ }
 }
 

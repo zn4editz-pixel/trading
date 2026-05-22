@@ -126,8 +126,14 @@ export function startBackgroundEngine(): void {
   markEngineRunning();
 
   // Guard against listener accumulation on hot reload
-  if (process.listenerCount('SIGTERM') === 0) process.on('SIGTERM', gracefulShutdown);
-  if (process.listenerCount('SIGINT') === 0) process.on('SIGINT', gracefulShutdown);
+  // Bracket notation to avoid Turbopack edge-runtime static analysis
+  const p = process as unknown as Record<string, unknown>;
+  const listenerCount = p['listenerCount'] as ((e: string) => number) | undefined;
+  const on = p['on'] as ((e: string, fn: () => void) => void) | undefined;
+  if (typeof listenerCount === 'function' && listenerCount('SIGTERM') === 0 && typeof on === 'function') {
+    on('SIGTERM', gracefulShutdown);
+    on('SIGINT', gracefulShutdown);
+  }
 
   quoteTimer = setInterval(async () => {
     if (shuttingDown) return;
