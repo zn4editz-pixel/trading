@@ -33,10 +33,13 @@ const AITrustEngine = dynamic(() => import('@/components/AITrustEngine'), {
 
 type NavView = 'overview' | 'chart' | 'stocks' | 'predictions' | 'trust' | 'prices';
 
-function SmoothTicker({ items }: { items: { ticker: string; price: number; change: number; changePct: number }[] }) {
+const SmoothTicker = React.memo(function SmoothTicker({ items }: { items: { ticker: string; price: number; change: number; changePct: number }[] }) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const posRef = useRef(0);
   const rafRef = useRef(0);
+  const itemsRef = useRef(items);
+  const cellsRef = useRef<(HTMLDivElement | null)[]>([]);
+  itemsRef.current = items;
 
   // requestAnimationFrame scroll loop (independent of React renders)
   useEffect(() => {
@@ -54,20 +57,38 @@ function SmoothTicker({ items }: { items: { ticker: string; price: number; chang
     return () => cancelAnimationFrame(rafRef.current);
   }, [items.length]);
 
+  // Imperative DOM update before paint — no React re-render stutter
+  // eslint-disable-next-line react-hooks/rules-of-hooks
+  React.useLayoutEffect(() => {
+    const current = itemsRef.current;
+    for (let i = 0; i < current.length; i++) {
+      const cell = cellsRef.current[i];
+      if (!cell) continue;
+      const spans = cell.querySelectorAll('span');
+      if (spans.length >= 3) {
+        const d = current[i];
+        spans[1].textContent = `$${d.price.toFixed(2)}`;
+        spans[2].textContent = `${d.change >= 0 ? '+' : ''}${d.changePct.toFixed(2)}%`;
+        spans[2].className = d.change >= 0 ? 'text-emerald-400 price-change' : 'text-red-400 price-change';
+      }
+    }
+  });
+
   const doubled = useMemo(() => [...items, ...items], [items]);
 
   return (
     <div ref={scrollRef} className="flex whitespace-nowrap" style={{ willChange: 'transform' }}>
       {doubled.map((item, i) => (
-        <div key={i} className="flex items-center gap-1 sm:gap-2 sm:gap-4 text-[7px] sm:text-[8px] font-mono shrink-0 px-2 sm:px-4">
+        <div key={i} ref={el => { cellsRef.current[i] = el; }}
+          className="flex items-center gap-1 sm:gap-2 sm:gap-4 text-[7px] sm:text-[8px] font-mono shrink-0 px-2 sm:px-4">
           <span className="font-bold text-white">{item.ticker}</span>
-          <span className={`text-slate-300 ${item.ticker === '' ? '' : 'price-value'}`}>${item.price.toFixed(2)}</span>
+          <span className="text-slate-300">${item.price.toFixed(2)}</span>
           <span className={`${item.change >= 0 ? 'text-emerald-400' : 'text-red-400'} price-change`}>{item.change >= 0 ? '+' : ''}{item.changePct.toFixed(2)}%</span>
         </div>
       ))}
     </div>
   );
-}
+}, (prev, next) => prev.items.length === next.items.length);
 
 function WorkspaceView() {
   const searchParams = useSearchParams();
