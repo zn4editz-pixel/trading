@@ -48,8 +48,6 @@ export function useMarketData() {
   return useContext(MarketContext);
 }
 
-const BATCH_SIZE = 10; // batch history fetches to reduce cold-start CPU spike
-
 export function MarketDataProvider({ children }: { children: React.ReactNode }) {
   const [stocks, setStocks] = useState<Record<string, QuoteData>>({});
   const [indices, setIndices] = useState<Record<string, QuoteData>>({});
@@ -65,33 +63,32 @@ export function MarketDataProvider({ children }: { children: React.ReactNode }) 
   const driftTimerRef = useRef<NodeJS.Timeout | null>(null);
   const reconnectAttempts = useRef(0);
 
-  // Batch history fetch to avoid 100+ parallel requests on cold start
+  // Parallel history fetch: 5 concurrent requests, batches of 5 = fast cold start
   useEffect(() => {
     if (historyFetched.current) return;
     historyFetched.current = true;
     const allTickers = [...new Set([...Object.keys(YAHOO_TO_TICKER).map(k => YAHOO_TO_TICKER[k]), ...INTERNATIONAL_TICKERS])];
     const cache: Record<string, OHLC[]> = {};
-    let completed = 0;
 
-    async function fetchBatch(tickers: string[]) {
-      for (const ticker of tickers) {
-        const yahooSym = TICKER_TO_YAHOO[ticker];
-        if (!yahooSym) { completed++; continue; }
-        try {
-          const res = await fetch(`/api/history?symbol=${encodeURIComponent(yahooSym)}`);
-          const data = await res.json();
-          if (data.candles && data.candles.length > 1) cache[ticker] = data.candles;
-        } catch { /* non-fatal */ }
-        completed++;
+    async function fetchOne(ticker: string) {
+      const yahooSym = TICKER_TO_YAHOO[ticker];
+      if (!yahooSym) return;
+      try {
+        const res = await fetch(`/api/history?symbol=${encodeURIComponent(yahooSym)}`);
+        const data = await res.json();
+        if (data.candles && data.candles.length > 1) cache[ticker] = data.candles;
+      } catch { /* non-fatal */ }
+    }
+
+    async function fetchConcurrent(tickers: string[], concurrency = 5) {
+      for (let i = 0; i < tickers.length; i += concurrency) {
+        const batch = tickers.slice(i, i + concurrency);
+        await Promise.all(batch.map(fetchOne));
       }
     }
 
-    // Process in batches of BATCH_SIZE
     (async () => {
-      for (let i = 0; i < allTickers.length; i += BATCH_SIZE) {
-        const batch = allTickers.slice(i, i + BATCH_SIZE);
-        await fetchBatch(batch);
-      }
+      await fetchConcurrent(allTickers, 5);
       setHistoryCache(cache);
       setHistoryLoading(false);
     })();
