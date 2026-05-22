@@ -1,0 +1,178 @@
+// LLM Integration Layer
+// Uses OpenAI-compatible API for news analysis, prediction explanations, and market context.
+// Gracefully degrades when no API key is configured — system works fully without it.
+
+export interface LLMNewsAnalysis {
+  headline: string;
+  sentiment: 'BULLISH' | 'BEARISH' | 'NEUTRAL';
+  sentimentScore: number;
+  affectedTickers: string[];
+  impactLevel: 'HIGH' | 'MODERATE' | 'LOW';
+  reasoning: string;
+  keyEntities: string[];
+  urgency: number;
+}
+
+export interface LLMExplanation {
+  summary: string;
+  keyFactors: string[];
+  risks: string[];
+  confidenceAssessment: string;
+  marketContext: string;
+  alternativeScenario: string;
+}
+
+const CACHE_TTL = 300000;
+const analysisCache = new Map<string, { result: LLMNewsAnalysis; cachedAt: number }>();
+const explanationCache = new Map<string, { result: LLMExplanation; cachedAt: number }>();
+
+function getApiConfig(): { key: string; url: string; model: string } | null {
+  const key = process.env.OPENAI_API_KEY || process.env.LLM_API_KEY || '';
+  const url = process.env.LLM_API_URL || 'https://api.openai.com/v1/chat/completions';
+  const model = process.env.LLM_MODEL || 'gpt-4o-mini';
+  if (!key) return null;
+  return { key, url, model };
+}
+
+async function callLLM(systemPrompt: string, userPrompt: string, maxTokens = 300): Promise<string | null> {
+  const config = getApiConfig();
+  if (!config) return null;
+
+  try {
+    const res = await fetch(config.url, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': `Bearer ${config.key}`,
+      },
+      body: JSON.stringify({
+        model: config.model,
+        messages: [
+          { role: 'system', content: systemPrompt },
+          { role: 'user', content: userPrompt },
+        ],
+        max_tokens: maxTokens,
+        temperature: 0.3,
+      }),
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const data = await res.json();
+    return data.choices?.[0]?.message?.content?.trim() || null;
+  } catch {
+    return null;
+  }
+}
+
+export async function analyzeNewsWithLLM(
+  headline: string,
+  source: string,
+  tickers: string[],
+): Promise<LLMNewsAnalysis | null> {
+  const cacheKey = `${source}|${headline.slice(0, 60)}`;
+  const cached = analysisCache.get(cacheKey);
+  if (cached && Date.now() - cached.cachedAt < CACHE_TTL) return cached.result;
+
+  const systemPrompt = `You are a financial news analyst. Analyze the given news headline and return ONLY a valid JSON object with these fields:
+{
+  "sentiment": "BULLISH" | "BEARISH" | "NEUTRAL",
+  "sentimentScore": 0-100,
+  "affectedTickers": ["list", "of", "relevant", "tickers"],
+  "impactLevel": "HIGH" | "MODERATE" | "LOW",
+  "reasoning": "brief explanation of analysis",
+  "keyEntities": ["company", "person", "market", "etc"],
+  "urgency": 0-100
+}`;
+
+  const userPrompt = `News source: ${source}\nHeadline: ${headline}\nKnown related tickers: ${tickers.join(', ') || 'none'}`;
+
+  const response = await callLLM(systemPrompt, userPrompt, 250);
+  if (!response) return null;
+
+  try {
+    const parsed = JSON.parse(response) as LLMNewsAnalysis;
+    const validSentiments = ['BULLISH', 'BEARISH', 'NEUTRAL'];
+    const result: LLMNewsAnalysis = {
+      headline,
+      sentiment: validSentiments.includes(parsed.sentiment) ? parsed.sentiment : 'NEUTRAL',
+      sentimentScore: Math.min(100, Math.max(0, parsed.sentimentScore || 50)),
+      affectedTickers: Array.isArray(parsed.affectedTickers) ? parsed.affectedTickers : [],
+      impactLevel: ['HIGH', 'MODERATE', 'LOW'].includes(parsed.impactLevel) ? parsed.impactLevel : 'MODERATE',
+      reasoning: parsed.reasoning || '',
+      keyEntities: Array.isArray(parsed.keyEntities) ? parsed.keyEntities : [],
+      urgency: Math.min(100, Math.max(0, parsed.urgency || 50)),
+    };
+    analysisCache.set(cacheKey, { result, cachedAt: Date.now() });
+    if (analysisCache.size > 200) {
+      const first = analysisCache.keys().next().value;
+      if (first) analysisCache.delete(first);
+    }
+    return result;
+  } catch {
+    return null;
+  }
+}
+
+export async function generateLLMExplanation(
+  ticker: string,
+  direction: string,
+  confidence: number,
+  rsi: number,
+  macdHistogram: number,
+  adx: number,
+  regime: string,
+  volatilityRegime: string,
+  recentNews: string[],
+): Promise<LLMExplanation | null> {
+  const cacheKey = `${ticker}|${direction}|${Math.round(confidence / 5)}|${Math.round(rsi / 10)}`;
+  const cached = explanationCache.get(cacheKey);
+  if (cached && Date.now() - cached.cachedAt < CACHE_TTL) return cached.result;
+
+  const systemPrompt = `You are a trading AI that explains its predictions. Return ONLY valid JSON:
+{
+  "summary": "1-2 sentence prediction summary",
+  "keyFactors": ["factor1", "factor2", "factor3"],
+  "risks": ["risk1", "risk2"],
+  "confidenceAssessment": "brief confidence explanation",
+  "marketContext": "current market context observation",
+  "alternativeScenario": "what could invalidate this prediction"
+}`;
+
+  const newsContext = recentNews.length > 0 ? `\nRecent news: ${recentNews.join(' | ')}` : '';
+  const userPrompt = `Ticker: ${ticker}
+Direction: ${direction}
+Confidence: ${confidence}%
+Technical: RSI=${rsi}, MACD=${macdHistogram > 0 ? '+' : ''}${macdHistogram.toFixed(2)}, ADX=${adx}
+Market: ${regime} regime, ${volatilityRegime} volatility${newsContext}`;
+
+  const response = await callLLM(systemPrompt, userPrompt, 350);
+  if (!response) return null;
+
+  try {
+    const parsed = JSON.parse(response) as LLMExplanation;
+    const result: LLMExplanation = {
+      summary: parsed.summary || `Prediction for ${ticker}: ${direction.toLowerCase()} with ${confidence}% confidence`,
+      keyFactors: Array.isArray(parsed.keyFactors) ? parsed.keyFactors.slice(0, 5) : [],
+      risks: Array.isArray(parsed.risks) ? parsed.risks.slice(0, 3) : [],
+      confidenceAssessment: parsed.confidenceAssessment || '',
+      marketContext: parsed.marketContext || '',
+      alternativeScenario: parsed.alternativeScenario || '',
+    };
+    explanationCache.set(cacheKey, { result, cachedAt: Date.now() });
+    if (explanationCache.size > 100) {
+      const first = explanationCache.keys().next().value;
+      if (first) explanationCache.delete(first);
+    }
+    return result;
+  } catch {
+    return null;
+  }
+}
+
+export function isLLMConfigured(): boolean {
+  return getApiConfig() !== null;
+}
+
+export function getLLMCacheStats(): { analysisCached: number; explanationsCached: number } {
+  return { analysisCached: analysisCache.size, explanationsCached: explanationCache.size };
+}

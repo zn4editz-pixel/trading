@@ -5,7 +5,7 @@ import { type OHLC } from './technicalAnalysis';
 import { computeModelParams, predictWithModel, type MLModel } from './mlEngine';
 import { runAdaptiveLearning } from './ai/knowledgeBase';
 import YahooFinance from 'yahoo-finance2';
-import { markEngineRunning, markQuote, markMLCycle, markHistoryCount, markNewsCycle, markAILearning, markMacroShock, markMemoryMB, markError, markSSEClients, markActiveFetches, markSelfAwareness, type ClassifiedNewsItem } from './engineState';
+import { markEngineRunning, markQuote, markMLCycle, markHistoryCount, markNewsCycle, markAILearning, markMacroShock, markMemoryMB, markError, markSSEClients, markActiveFetches, markSelfAwareness, markLLMConfigured, markLLMAnalysis, markStrategyExplore, type ClassifiedNewsItem } from './engineState';
 import { classifySentiment } from './newsStore';
 
 const ENGINE_VERSION = '2.0.0-render';
@@ -67,7 +67,7 @@ function startupDiagnostics(): void {
 }
 
 function processHealthBeat(): void {
-  setInterval(() => {
+  setInterval(async () => {
     if (shuttingDown) return;
     try {
       const usage = process.memoryUsage();
@@ -81,7 +81,22 @@ function processHealthBeat(): void {
       const { getSelfAwarenessProfile } = require('./selfAwarenessEngine');
       const p = getSelfAwarenessProfile();
       markSelfAwareness(p.overallAccuracy, p.selfAwarenessScore, p.metaConfidence, p.strengths.length, p.weaknesses.length, p.trend);
-    } catch { /* self-awareness not available server-side */ }
+    } catch { /* ignore */ }
+    try {
+      const { isLLMConfigured, getLLMCacheStats } = require('./llmIntegration');
+      markLLMConfigured(isLLMConfigured());
+      const stats = getLLMCacheStats();
+      markLLMAnalysis(stats.analysisCached, stats.explanationsCached);
+    } catch { /* ignore */ }
+    try {
+      const { getStrategyStats, runExploration } = require('./strategyExplorer');
+      const stats = getStrategyStats();
+      markStrategyExplore(stats.active, stats.total, stats.bestScore, stats.bestName);
+      const exploreLog = runExploration();
+      if (exploreLog.length > 0) {
+        log(`Strategy exploration: ${exploreLog.join('; ')}`);
+      }
+    } catch { /* ignore */ }
   }, 60000);
 }
 

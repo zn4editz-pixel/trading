@@ -39,6 +39,15 @@ export interface EngineHealth {
     weaknesses: number;
     trend: string;
   };
+  llmConfigured: boolean;
+  llmAnalysisCount: number;
+  llmCacheEntries: number;
+  strategyVariants: number;
+  strategyActiveVariants: number;
+  strategyBestScore: number;
+  strategyBestName: string;
+  lastStrategyExplore: number;
+  lastLLMNewsAnalysis: number;
 }
 
 const state: EngineHealth = {
@@ -56,6 +65,15 @@ const state: EngineHealth = {
   cycleCounters: { quotes: 0, ml: 0, news: 0, ai: 0 },
   errors: [],
   selfAwareness: { overallAccuracy: 0, selfAwarenessScore: 0, metaConfidence: 0, strengths: 0, weaknesses: 0, trend: 'STABLE' },
+  llmConfigured: false,
+  llmAnalysisCount: 0,
+  llmCacheEntries: 0,
+  strategyVariants: 0,
+  strategyActiveVariants: 0,
+  strategyBestScore: 0,
+  strategyBestName: '',
+  lastStrategyExplore: 0,
+  lastLLMNewsAnalysis: 0,
 };
 
 export function getEngineState(): EngineHealth { return state; }
@@ -95,3 +113,6 @@ export function markError(msg: string) {
 export function markSelfAwareness(accuracy: number, score: number, metaConf: number, strengths: number, weaknesses: number, trend: string) {
   state.selfAwareness = { overallAccuracy: accuracy, selfAwarenessScore: score, metaConfidence: metaConf, strengths, weaknesses, trend };
 }
+export function markLLMConfigured(configured: boolean) { state.llmConfigured = configured; }
+export function markLLMAnalysis(count: number, cache: number) { state.llmAnalysisCount = count; state.llmCacheEntries = cache; state.lastLLMNewsAnalysis = Date.now(); }
+export function markStrategyExplore(active: number, total: number, bestScore: number, bestName: string) { state.strategyVariants = total; state.strategyActiveVariants = active; state.strategyBestScore = bestScore; state.strategyBestName = bestName; state.lastStrategyExplore = Date.now(); }

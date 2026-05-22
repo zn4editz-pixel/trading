@@ -44,6 +44,19 @@ export async function GET() {
       macroShock: engine.macroShockActive ? engine.macroShockInfo : null,
       aiLearningResult: engine.aiLearningResult || null,
       selfAwareness: engine.selfAwareness,
+      llm: {
+        configured: engine.llmConfigured,
+        analysisCount: engine.llmAnalysisCount,
+        cacheEntries: engine.llmCacheEntries,
+        lastAnalysisAge: engine.lastLLMNewsAnalysis ? `${Math.round((now - engine.lastLLMNewsAnalysis) / 1000)}s ago` : 'never',
+      },
+      strategy: {
+        variants: engine.strategyVariants,
+        activeVariants: engine.strategyActiveVariants,
+        bestScore: engine.strategyBestScore,
+        bestName: engine.strategyBestName,
+        lastExploreAge: engine.lastStrategyExplore ? `${Math.round((now - engine.lastStrategyExplore) / 60000)}min ago` : 'never',
+      },
     },
   });
 }
