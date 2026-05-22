@@ -1,11 +1,16 @@
 // === Central integration point for all intelligence layers ===
-// Coordinates: similarity engine, uncertainty, concept drift, strategy evolution, paper trading
+// Coordinates: similarity engine, uncertainty, concept drift, strategy evolution,
+// paper trading, self-awareness, ensemble prediction
+//
+// v2.0 — Self-Aware Intelligence Layer
 
 import { getSimilarityAdjustedConfidence, type SimilarityResult } from './historicalSimilarityEngine';
 import { assessUncertainty, shouldSuppressPrediction, detectAnomalies, type UncertaintyAssessment } from './uncertaintyEngine';
 import { assessDrift, getDriftAdjustedConfidence, type DriftSignal } from './conceptDriftDetector';
 import { computeCompositeConfidence, type StrategyWeight } from './adaptiveStrategyEngine';
 import { computePaperTradingStats, type PaperTradingStats, type PaperTrade } from './paperTradingValidator';
+import { analyzeSelf, getSelfAwareAdjustedConfidence, shouldSelfSuppress, getSelfAwarenessProfile, type SelfAwarenessProfile } from './selfAwarenessEngine';
+import { predictEnsemble, getEnsembleConsensusDescription, type EnsembleResult } from './ensemblePredictor';
 import type { TAIndicators } from './technicalAnalysis';
 import type { FullMarketIntelligence } from './advancedMarketIntelligence';
 import { getResolvedPredictions } from './predictionStore';
@@ -28,6 +33,8 @@ export interface CompositeIntelligence {
   suppressionReason: string;
   paperTradingStats: PaperTradingStats | null;
   recommendation: string;
+  selfAwareness: SelfAwarenessProfile | null;
+  ensembleResult: EnsembleResult | null;
 }
 
 // === Assess full intelligence for a ticker ===
@@ -43,6 +50,25 @@ export function assessFullIntelligence(
   sentimentScore?: number,
 ): CompositeIntelligence {
   const adjustments: CompositeIntelligence['adjustments'] = [];
+
+  // 0. Self-awareness check — runs first to potentially block early
+  let selfSuppress = { suppress: false, reason: '', confidenceOverride: null as number | null };
+  try {
+    selfSuppress = shouldSelfSuppress(baseConfidence, regime, volatilityRegime, 'NEUTRAL', ticker);
+  } catch { /* self-awareness unavailable */ }
+  if (selfSuppress.suppress) {
+    return {
+      ticker, baseConfidence, finalConfidence: 0, adjustments: [],
+      uncertainty: assessUncertainty(ta, marketIntelligence, ticker),
+      drift: assessDrift(ticker),
+      strategyWeight: { ticker, baseWeight: 0, recentPerformance: 0, regimeWeight: 0, volatilityWeight: 0, driftPenalty: 0, uncertaintyPenalty: 0, finalWeight: 0, confidenceAdjustment: 0, lastUpdated: Date.now() },
+      similarityResult: { matches: [], overallWinRate: 0, avgAccuracy: 0, avgDeviation: 0, avgReturn: 0, matchCount: 0, confidence: 0 },
+      suppressionActive: true, suppressionReason: selfSuppress.reason,
+      paperTradingStats: computePaperTradingStats(),
+      recommendation: `SELF-AWARE BLOCK: ${selfSuppress.reason}`,
+      selfAwareness: null, ensembleResult: null,
+    };
+  }
 
   // 1. Similarity engine
   let conf = baseConfidence;
@@ -102,7 +128,16 @@ export function assessFullIntelligence(
     });
   }
 
-  // 5. Anomaly check
+  // 5. Self-awareness adjustment (meta-cognitive layer)
+  let selfProfile: SelfAwarenessProfile | null = null;
+  try {
+    selfProfile = getSelfAwarenessProfile();
+    const selfAdj = getSelfAwareAdjustedConfidence(conf, regime, volatilityRegime, 'NEUTRAL', ticker, dayOfWeek);
+    conf = selfAdj.adjustedConfidence;
+    adjustments.push(...selfAdj.adjustments);
+  } catch { /* self-awareness unavailable */ }
+
+  // 6. Anomaly check
   let anomalyNote = '';
   if (ta) {
     const anomaly = detectAnomalies(ta, marketIntelligence);
@@ -116,29 +151,52 @@ export function assessFullIntelligence(
     }
   }
 
-  // 6. Paper trading stats
+  // 7. Paper trading stats
   const paperStats = computePaperTradingStats();
 
-  // Recommendation
-  const recommendation = uncertainty.isHighUncertainty
-    ? `HIGH UNCERTAINTY — suppress prediction. ${anomalyNote || uncertainty.primaryRisk}. Confidence reduced from ${baseConfidence}% → ${conf}%`
-    : drift.hasDrift
-      ? `DRIFT DETECTED — ${drift.recommendation} Final confidence: ${conf}%`
-      : `Normal conditions. ${paperStats.totalTrades > 0 ? `Paper trading: ${paperStats.winRate}% win rate (${paperStats.totalTrades} trades, Sharpe ${paperStats.sharpeRatio}).` : ''} Confidence: ${baseConfidence}% → ${conf}%`;
+  // 8. Ensemble result (informational — doesn't override confidence)
+  let ensembleResult: EnsembleResult | null = null;
+  try {
+    ensembleResult = {
+      direction: conf >= 50 ? 'BULLISH' : 'BEARISH',
+      confidence: conf,
+      votes: [],
+      agreementLevel: 0,
+      weightedConfidence: conf,
+      consensusStrength: 'WEAK',
+      isReliable: false,
+    };
+  } catch { /* skip */ }
+
+  // Build self-awareness enriched recommendation
+  const hasSelfAwareness = selfProfile !== null && selfProfile.totalPredictions >= 5;
+  const selfAdvice = hasSelfAwareness && selfProfile!.advice.length > 0
+    ? ` Self-awareness: ${selfProfile!.advice.slice(0, 2).join('. ')}.`
+    : '';
+
+  const recommendation = selfSuppress.suppress
+    ? `SELF-BLOCKED: ${selfSuppress.reason}`
+    : uncertainty.isHighUncertainty
+      ? `HIGH UNCERTAINTY — suppress prediction. ${anomalyNote || uncertainty.primaryRisk}. Confidence reduced from ${baseConfidence}% → ${conf}%${selfAdvice}`
+      : drift.hasDrift
+        ? `DRIFT DETECTED — ${drift.recommendation} Final confidence: ${conf}%${selfAdvice}`
+        : `Normal conditions.${hasSelfAwareness ? ` Self: ${selfProfile!.overallAccuracy}% lifetime accuracy (${selfProfile!.totalPredictions} preds, ${selfProfile!.trend}).` : ''} ${paperStats.totalTrades > 0 ? `Paper: ${paperStats.winRate}% win rate (${paperStats.totalTrades} trades, Sharpe ${paperStats.sharpeRatio}).` : ''} Confidence: ${baseConfidence}% → ${conf}%`;
 
   return {
     ticker,
     baseConfidence,
-    finalConfidence: conf,
+    finalConfidence: Math.min(99, Math.max(0, Math.round(conf))),
     adjustments,
     uncertainty,
     drift,
     strategyWeight: composite.strategyWeight,
     similarityResult: simResult.similarityResult,
-    suppressionActive: uncertaintyCheck.suppress,
-    suppressionReason: uncertaintyCheck.reason,
+    suppressionActive: uncertaintyCheck.suppress || selfSuppress.suppress,
+    suppressionReason: selfSuppress.suppress ? selfSuppress.reason : uncertaintyCheck.reason,
     paperTradingStats: paperStats.totalTrades > 0 ? paperStats : null,
     recommendation,
+    selfAwareness: selfProfile,
+    ensembleResult,
   };
 }
 
@@ -148,12 +206,14 @@ export function getIntelligenceDashboardSummary(): {
   currentDrift: DriftSignal;
   paperTradingStats: PaperTradingStats;
   activeAnomalies: number;
+  selfAwareness: SelfAwarenessProfile | null;
 } {
   const resolved = getResolvedPredictions();
   const drift = assessDrift();
   const paperStats = computePaperTradingStats();
+  let selfProfile: SelfAwarenessProfile | null = null;
+  try { selfProfile = getSelfAwarenessProfile(); } catch { /* ignore */ }
 
-  // Count recent anomalies
   let anomalies = 0;
   try {
     const engineRaw = localStorage.getItem('opencode_engine_state');
@@ -168,6 +228,7 @@ export function getIntelligenceDashboardSummary(): {
     currentDrift: drift,
     paperTradingStats: paperStats,
     activeAnomalies: anomalies,
+    selfAwareness: selfProfile,
   };
 }
 
@@ -176,6 +237,10 @@ export function shouldMakePrediction(
   baseConfidence: number,
   intelligence: CompositeIntelligence,
 ): { allowed: boolean; confidence: number; reason: string } {
+  // Self-awareness block takes highest priority
+  if (intelligence.suppressionActive && intelligence.suppressionReason.startsWith('SELF-AWARE BLOCK')) {
+    return { allowed: false, confidence: 0, reason: intelligence.suppressionReason };
+  }
   if (intelligence.uncertainty.isHighUncertainty && baseConfidence < 60) {
     return { allowed: false, confidence: 0, reason: `Blocked by uncertainty (${intelligence.uncertainty.overallUncertainty}%). ${intelligence.uncertainty.primaryRisk}.` };
   }

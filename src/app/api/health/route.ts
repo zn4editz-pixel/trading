@@ -43,6 +43,7 @@ export async function GET() {
       recentErrors: engine.errors.slice(-5),
       macroShock: engine.macroShockActive ? engine.macroShockInfo : null,
       aiLearningResult: engine.aiLearningResult || null,
+      selfAwareness: engine.selfAwareness,
     },
   });
 }

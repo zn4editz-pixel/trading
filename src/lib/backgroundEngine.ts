@@ -5,7 +5,7 @@ import { type OHLC } from './technicalAnalysis';
 import { computeModelParams, predictWithModel, type MLModel } from './mlEngine';
 import { runAdaptiveLearning } from './ai/knowledgeBase';
 import YahooFinance from 'yahoo-finance2';
-import { markEngineRunning, markQuote, markMLCycle, markHistoryCount, markNewsCycle, markAILearning, markMacroShock, markMemoryMB, markError, markSSEClients, markActiveFetches, type ClassifiedNewsItem } from './engineState';
+import { markEngineRunning, markQuote, markMLCycle, markHistoryCount, markNewsCycle, markAILearning, markMacroShock, markMemoryMB, markError, markSSEClients, markActiveFetches, markSelfAwareness, type ClassifiedNewsItem } from './engineState';
 import { classifySentiment } from './newsStore';
 
 const ENGINE_VERSION = '2.0.0-render';
@@ -77,6 +77,11 @@ function processHealthBeat(): void {
         warn(`Health beat: ${heapMB}MB — high memory`);
       }
     } catch { /* ignore */ }
+    try {
+      const { getSelfAwarenessProfile } = require('./selfAwarenessEngine');
+      const p = getSelfAwarenessProfile();
+      markSelfAwareness(p.overallAccuracy, p.selfAwarenessScore, p.metaConfidence, p.strengths.length, p.weaknesses.length, p.trend);
+    } catch { /* self-awareness not available server-side */ }
   }, 60000);
 }
 

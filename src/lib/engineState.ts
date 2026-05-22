@@ -31,6 +31,14 @@ export interface EngineHealth {
     ai: number;
   };
   errors: string[];
+  selfAwareness: {
+    overallAccuracy: number;
+    selfAwarenessScore: number;
+    metaConfidence: number;
+    strengths: number;
+    weaknesses: number;
+    trend: string;
+  };
 }
 
 const state: EngineHealth = {
@@ -47,6 +55,7 @@ const state: EngineHealth = {
   lastShutdownSignal: '',
   cycleCounters: { quotes: 0, ml: 0, news: 0, ai: 0 },
   errors: [],
+  selfAwareness: { overallAccuracy: 0, selfAwarenessScore: 0, metaConfidence: 0, strengths: 0, weaknesses: 0, trend: 'STABLE' },
 };
 
 export function getEngineState(): EngineHealth { return state; }
@@ -82,4 +91,7 @@ export function markActiveFetches(n: number) { state.activeFetches = n; }
 export function markError(msg: string) {
   state.errors.push(msg);
   if (state.errors.length > 100) state.errors.splice(0, state.errors.length - 100);
+}
+export function markSelfAwareness(accuracy: number, score: number, metaConf: number, strengths: number, weaknesses: number, trend: string) {
+  state.selfAwareness = { overallAccuracy: accuracy, selfAwarenessScore: score, metaConfidence: metaConf, strengths, weaknesses, trend };
 }
