@@ -1,0 +1,53 @@
+import { NextResponse } from 'next/server';
+
+export const dynamic = 'force-dynamic';
+export const runtime = 'nodejs';
+
+export async function POST(req: Request) {
+  const apiKey = process.env.OPENAI_API_KEY || process.env.LLM_API_KEY;
+  if (!apiKey) {
+    return NextResponse.json({ error: 'LLM not configured. Set OPENAI_API_KEY or LLM_API_KEY.' }, { status: 501 });
+  }
+
+  let body: { action: string; headline?: string; source?: string; tickers?: string[]; ticker?: string; direction?: string; confidence?: number; rsi?: number; macdHistogram?: number; adx?: number; regime?: string; volatilityRegime?: string; news?: string[] };
+  try {
+    body = await req.json();
+  } catch {
+    return NextResponse.json({ error: 'Invalid JSON' }, { status: 400 });
+  }
+
+  const { analyzeNewsWithLLM, generateLLMExplanation } = await import('@/lib/llmIntegration');
+
+  try {
+    if (body.action === 'analyze-news' && body.headline) {
+      const result = await analyzeNewsWithLLM(body.headline, body.source || '', body.tickers || []);
+      if (!result) return NextResponse.json({ error: 'LLM analysis failed' }, { status: 502 });
+      return NextResponse.json(result);
+    }
+
+    if (body.action === 'explain-prediction' && body.ticker) {
+      const result = await generateLLMExplanation(
+        body.ticker, body.direction || 'NEUTRAL', body.confidence || 50,
+        body.rsi || 50, body.macdHistogram || 0, body.adx || 20,
+        body.regime || 'UNKNOWN', body.volatilityRegime || 'MODERATE',
+        body.news || [],
+      );
+      if (!result) return NextResponse.json({ error: 'LLM explanation failed' }, { status: 502 });
+      return NextResponse.json(result);
+    }
+
+    return NextResponse.json({ error: 'Invalid action. Use "analyze-news" or "explain-prediction".' }, { status: 400 });
+  } catch (e) {
+    return NextResponse.json({ error: String(e) }, { status: 500 });
+  }
+}
+
+export async function GET() {
+  const configured = !!(process.env.OPENAI_API_KEY || process.env.LLM_API_KEY);
+  return NextResponse.json({
+    configured,
+    provider: configured ? 'openai-compatible' : 'none',
+    model: process.env.LLM_MODEL || 'gpt-4o-mini',
+    url: process.env.LLM_API_URL || 'https://api.openai.com/v1',
+  });
+}

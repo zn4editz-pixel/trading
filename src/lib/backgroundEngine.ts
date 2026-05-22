@@ -223,7 +223,28 @@ async function runNewsCycle(): Promise<void> {
     if (marketWatchNews) { for (const item of marketWatchNews) rawItems.push({ ...item, headline: sanitizeHeadline(item.headline) }); }
     if (moneycontrolNews) { for (const item of moneycontrolNews) rawItems.push({ ...item, headline: sanitizeHeadline(item.headline) }); }
     const classified = classifyAndFormat(rawItems);
-    if (classified.length > 0) markNewsCycle(classified);
+    if (classified.length > 0) {
+      try {
+        const { isLLMConfigured, analyzeNewsWithLLM } = require('./llmIntegration');
+        if (isLLMConfigured()) {
+          const llmPromises = classified.slice(0, 5).map(item =>
+            analyzeNewsWithLLM(item.headline, item.source, item.tickers).catch(() => null)
+          );
+          const llmResults = await Promise.allSettled(llmPromises);
+          for (let i = 0; i < llmResults.length; i++) {
+            const r = llmResults[i];
+            if (r.status === 'fulfilled' && r.value && i < classified.length) {
+              classified[i].sentiment = r.value.sentiment;
+              classified[i].impactScore = Math.round(
+                classified[i].impactScore * 0.4 + r.value.sentimentScore * 0.6
+              );
+            }
+          }
+          log(`LLM enhanced ${llmResults.filter(r => r.status === 'fulfilled' && r.value).length}/${classified.length} news items`);
+        }
+      } catch { /* llm unavailable */ }
+      markNewsCycle(classified);
+    }
     // Macro shock detection from news
     for (const item of classified) {
       if (['Reuters','Bloomberg','Associated Press','CNBC','Financial Times'].includes(item.source)) {
