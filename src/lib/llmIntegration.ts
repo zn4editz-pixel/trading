@@ -34,9 +34,9 @@ function getApiConfig(): { key: string; url: string; model: string } | null {
   return { key, url, model };
 }
 
-async function callLLM(systemPrompt: string, userPrompt: string, maxTokens = 300): Promise<string | null> {
+async function callLLM(systemPrompt: string, userPrompt: string, maxTokens = 300): Promise<{ content: string | null; error: string | null }> {
   const config = getApiConfig();
-  if (!config) return null;
+  if (!config) return { content: null, error: 'No API key configured' };
 
   try {
     const res = await fetch(config.url, {
@@ -54,18 +54,21 @@ async function callLLM(systemPrompt: string, userPrompt: string, maxTokens = 300
         max_tokens: maxTokens,
         temperature: 0.3,
       }),
-      signal: AbortSignal.timeout(15000),
+      signal: AbortSignal.timeout(20000),
     });
     if (!res.ok) {
       const errText = await res.text().catch(() => '');
-      console.warn(`[LLM] API error ${res.status}: ${errText.slice(0, 200)}`);
-      return null;
+      const errMsg = `API ${res.status}: ${errText.slice(0, 300)}`;
+      console.warn(`[LLM] ${errMsg}`);
+      return { content: null, error: errMsg };
     }
     const data = await res.json();
-    return data.choices?.[0]?.message?.content?.trim() || null;
+    const content = data.choices?.[0]?.message?.content?.trim() || null;
+    return { content, error: content ? null : 'Empty response' };
   } catch (e) {
-    console.warn(`[LLM] Fetch error: ${e}`);
-    return null;
+    const errMsg = `Fetch error: ${e}`;
+    console.warn(`[LLM] ${errMsg}`);
+    return { content: null, error: errMsg };
   }
 }
 
@@ -91,11 +94,14 @@ export async function analyzeNewsWithLLM(
 
   const userPrompt = `News source: ${source}\nHeadline: ${headline}\nKnown related tickers: ${tickers.join(', ') || 'none'}`;
 
-  const response = await callLLM(systemPrompt, userPrompt, 250);
-  if (!response) return null;
+  const { content, error } = await callLLM(systemPrompt, userPrompt, 250);
+  if (!content) {
+    if (error) console.warn(`[LLM] News analysis failed: ${error}`);
+    return null;
+  }
 
   try {
-    const parsed = JSON.parse(response) as LLMNewsAnalysis;
+    const parsed = JSON.parse(content) as LLMNewsAnalysis;
     const validSentiments = ['BULLISH', 'BEARISH', 'NEUTRAL'];
     const result: LLMNewsAnalysis = {
       headline,
@@ -150,11 +156,14 @@ Confidence: ${confidence}%
 Technical: RSI=${rsi}, MACD=${macdHistogram > 0 ? '+' : ''}${macdHistogram.toFixed(2)}, ADX=${adx}
 Market: ${regime} regime, ${volatilityRegime} volatility${newsContext}`;
 
-  const response = await callLLM(systemPrompt, userPrompt, 350);
-  if (!response) return null;
+  const { content, error } = await callLLM(systemPrompt, userPrompt, 350);
+  if (!content) {
+    if (error) console.warn(`[LLM] Explanation failed: ${error}`);
+    return null;
+  }
 
   try {
-    const parsed = JSON.parse(response) as LLMExplanation;
+    const parsed = JSON.parse(content) as LLMExplanation;
     const result: LLMExplanation = {
       summary: parsed.summary || `Prediction for ${ticker}: ${direction.toLowerCase()} with ${confidence}% confidence`,
       keyFactors: Array.isArray(parsed.keyFactors) ? parsed.keyFactors.slice(0, 5) : [],

@@ -21,7 +21,7 @@ export async function POST(req: Request) {
   try {
     if (body.action === 'analyze-news' && body.headline) {
       const result = await analyzeNewsWithLLM(body.headline, body.source || '', body.tickers || []);
-      if (!result) return NextResponse.json({ error: 'LLM analysis failed' }, { status: 502 });
+      if (!result) return NextResponse.json({ error: 'LLM analysis returned no result. Check server logs for details.' }, { status: 502 });
       return NextResponse.json(result);
     }
 
@@ -32,7 +32,7 @@ export async function POST(req: Request) {
         body.regime || 'UNKNOWN', body.volatilityRegime || 'MODERATE',
         body.news || [],
       );
-      if (!result) return NextResponse.json({ error: 'LLM explanation failed' }, { status: 502 });
+      if (!result) return NextResponse.json({ error: 'LLM explanation returned no result. Check server logs.' }, { status: 502 });
       return NextResponse.json(result);
     }
 
