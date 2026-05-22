@@ -3,9 +3,6 @@ import React, { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { loginWithSupabase, createSessionCookie, logActivity, validateGuestCode } from '@/lib/sessionManager';
 
-const ADMIN_EMAIL = process.env.NEXT_PUBLIC_ADMIN_EMAIL;
-const ADMIN_PASSWORD = process.env.NEXT_PUBLIC_ADMIN_PASSWORD;
-
 export default function LoginPage() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -25,29 +22,30 @@ export default function LoginPage() {
     setLoading(true);
     setErr(null);
 
-    if (!ADMIN_EMAIL || !ADMIN_PASSWORD) {
-      setErr('Authentication is not configured. Set ADMIN_EMAIL and ADMIN_PASSWORD in your environment.');
-      setLoading(false);
-      return;
-    }
-
-    if (email !== ADMIN_EMAIL || password !== ADMIN_PASSWORD) {
-      setErr('Access denied. Only the master administrator can enter.');
-      setLoading(false);
-      return;
-    }
-
-    if (demoMode) {
-      setLoading(false);
-      const session = { email, loginTime: Date.now(), expiresAt: Date.now() + 4 * 60 * 60 * 1000, role: 'admin' as const };
-      createSessionCookie(session);
-      logActivity('login', 'Admin login via demo mode');
-      router.push('/dashboard');
-      router.refresh();
-      return;
-    }
-
     try {
+      const res = await fetch('/api/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email, password }),
+      });
+      const data = await res.json();
+
+      if (!res.ok) {
+        setErr(data.error || 'Access denied.');
+        setLoading(false);
+        return;
+      }
+
+      if (demoMode) {
+        setLoading(false);
+        const session = { email, loginTime: Date.now(), expiresAt: Date.now() + 4 * 60 * 60 * 1000, role: 'admin' as const };
+        createSessionCookie(session);
+        logActivity('login', 'Admin login via demo mode');
+        router.push('/dashboard');
+        router.refresh();
+        return;
+      }
+
       const result = await loginWithSupabase(email, password);
       if (result.success) {
         router.push('/dashboard');
