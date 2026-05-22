@@ -35,4 +35,4 @@ services:
       - key: LLM_API_URL
         value: "https://api.groq.com/openai/v1/chat/completions"
       - key: LLM_MODEL
-        value: "mixtral-8x7b-32768"
+        value: "llama-3.3-70b-versatile"

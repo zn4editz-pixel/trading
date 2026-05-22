@@ -29,7 +29,7 @@ const explanationCache = new Map<string, { result: LLMExplanation; cachedAt: num
 function getApiConfig(): { key: string; url: string; model: string } | null {
   const key = process.env.OPENAI_API_KEY || process.env.LLM_API_KEY || '';
   const url = process.env.LLM_API_URL || 'https://api.groq.com/openai/v1/chat/completions';
-  const model = process.env.LLM_MODEL || 'mixtral-8x7b-32768';
+  const model = process.env.LLM_MODEL || 'llama-3.3-70b-versatile';
   if (!key) return null;
   return { key, url, model };
 }
