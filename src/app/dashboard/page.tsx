@@ -16,7 +16,7 @@ const LearningProgress = dynamic(() => import('@/components/LearningProgress'), 
 const AISelfLearningLoop = dynamic(() => import('@/components/AISelfLearningLoop'), {
   ssr: false, loading: () => null,
 });
-import { getSessionCookie, getSessionRole, generateGuestCode, getGuestCodes, revokeGuestCode } from '@/lib/sessionManager';
+import { getSessionCookie, getSessionRole, generateGuestCode, getGuestCodes, revokeGuestCode, destroySessionCookie } from '@/lib/sessionManager';
 
 const StockMarketList = dynamic(() => import('@/components/StockMarketList'), {
   ssr: false, loading: () => <div className="flex items-center justify-center h-64 text-slate-500 font-mono text-sm animate-pulse">Loading stock data…</div>,
@@ -95,15 +95,17 @@ function WorkspaceView() {
   const router = useRouter();
   const { indices, isLive, stocks } = useMarketData();
   const [time, setTime] = useState('');
-  const [guestTick, setGuestTick] = useState(0);
   const [isAdmin, setIsAdmin] = useState(false);
+  const [guestName, setGuestName] = useState('');
   const [now, setNow] = useState(0);
 
   useEffect(() => {
-    const timer = setTimeout(() => {
-      setIsAdmin(getSessionRole() === 'admin');
-    }, 0);
-    return () => clearTimeout(timer);
+    const role = getSessionRole();
+    setIsAdmin(role === 'admin');
+    if (role === 'guest') {
+      const s = getSessionCookie();
+      setGuestName(s?.name || s?.email?.replace('guest:', '') || 'Guest');
+    }
   }, []);
 
   const view = (searchParams.get('view') as NavView) || 'overview';
@@ -112,19 +114,15 @@ function WorkspaceView() {
     router.push(`/dashboard?view=${v}`);
   }, [router]);
 
+  const session = useMemo(() => getSessionCookie(), [now]);
+
   useEffect(() => {
-    const timer = setTimeout(() => {
-      setNow(Date.now());
-    }, 0);
+    setNow(Date.now());
     const t = setInterval(() => {
       setTime(new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' }));
-      setGuestTick(prev => prev + 1);
       setNow(Date.now());
     }, 1000);
-    return () => {
-      clearTimeout(timer);
-      clearInterval(t);
-    };
+    return () => clearInterval(t);
   }, []);
 
   const nseIndex = indices['^NSEI'];
@@ -169,14 +167,20 @@ function WorkspaceView() {
   const sentimentLabel = sentimentScore > 60 ? 'Bullish' : sentimentScore > 45 ? 'Neutral' : 'Bearish';
   const sentimentColor = sentimentLabel === 'Bullish' ? 'text-emerald-400' : sentimentLabel === 'Neutral' ? 'text-yellow-400' : 'text-red-400';
 
-  const navItems: { id: NavView; icon: string; label: string }[] = [
-    { id: 'overview', icon: '📊', label: 'Dashboard' },
-    { id: 'chart', icon: '📈', label: 'Fullscreen Chart' },
-    { id: 'stocks', icon: '💹', label: 'Stock Lists' },
-    { id: 'predictions', icon: '🎯', label: 'Predictions' },
-    { id: 'trust', icon: '🔐', label: 'AI Trust Engine' },
-    { id: 'prices', icon: '💰', label: 'Live Prices' },
-  ];
+  const navItems: { id: NavView; icon: string; label: string }[] = isAdmin
+    ? [
+        { id: 'overview', icon: '📊', label: 'Dashboard' },
+        { id: 'chart', icon: '📈', label: 'Fullscreen Chart' },
+        { id: 'stocks', icon: '💹', label: 'Stock Lists' },
+        { id: 'predictions', icon: '🎯', label: 'Predictions' },
+        { id: 'trust', icon: '🔐', label: 'AI Trust Engine' },
+        { id: 'prices', icon: '💰', label: 'Live Prices' },
+      ]
+    : [
+        { id: 'overview', icon: '📊', label: 'Dashboard' },
+        { id: 'chart', icon: '📈', label: 'Fullscreen Chart' },
+        { id: 'prices', icon: '💰', label: 'Live Prices' },
+      ];
 
   const renderMainContent = () => {
     switch (view) {
@@ -238,7 +242,7 @@ function WorkspaceView() {
           {/* Supplementary widgets below main dashboard */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-5">
             <EndOfDayReport />
-            <LearningProgress />
+            {isAdmin && <LearningProgress />}
           </div>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-5">
             {isAdmin && <ShareAccessPanel />}
@@ -264,7 +268,7 @@ function WorkspaceView() {
 
   return (
     <>
-      <AISelfLearningLoop />
+      {isAdmin && <AISelfLearningLoop />}
       <div className="max-w-7xl mx-auto px-1 sm:px-4 lg:px-6">
         {/* Horizontal tab bar — replaces old sidebar nav */}
         <div className="flex gap-1 overflow-x-auto pb-1 -mx-1 sm:mx-0 scrollbar-none mb-3 sm:mb-4">
@@ -286,6 +290,33 @@ function WorkspaceView() {
           <SmoothTicker items={tickerItems} />
         </div>
 
+        {/* Guest welcome banner */}
+        {!isAdmin && session && (
+          <div className="mb-3 sm:mb-4 flex items-center gap-2 bg-gradient-to-r from-blue-500/5 to-indigo-500/5 border border-blue-500/20 rounded-xl px-3 sm:px-4 py-2 sm:py-2.5">
+            <div className="w-6 h-6 sm:w-7 sm:h-7 rounded-full bg-gradient-to-br from-blue-400 to-indigo-500 flex items-center justify-center text-white text-[8px] sm:text-[10px] font-bold font-mono shrink-0">
+              {guestName.charAt(0).toUpperCase()}
+            </div>
+            <div className="flex-1 min-w-0">
+              <div className="text-[9px] sm:text-[10px] font-bold font-mono text-white truncate">Welcome, {guestName}</div>
+              <div className="text-[7px] font-mono text-blue-400/70">Limited guest access · session expires in real-time</div>
+            </div>
+            <button onClick={() => { destroySessionCookie(); window.location.href = '/login'; }}
+              className="text-[7px] sm:text-[8px] font-mono text-slate-500 hover:text-white px-2 py-1 rounded-lg border border-slate-700/50 hover:border-slate-600 transition-all shrink-0">
+              Logout
+            </button>
+          </div>
+        )}
+
+        {/* Admin controls bar */}
+        {isAdmin && (
+          <div className="mb-3 sm:mb-4 flex items-center justify-end gap-2">
+            <button onClick={() => { destroySessionCookie(); window.location.href = '/login'; }}
+              className="text-[7px] sm:text-[8px] font-mono text-slate-500 hover:text-white px-2 py-1 rounded-lg border border-slate-700/50 hover:border-slate-600 transition-all">
+              Logout
+            </button>
+          </div>
+        )}
+
         {/* Title bar */}
         <div className="flex items-center flex-wrap justify-between gap-2 border-b border-slate-800 pb-2 sm:pb-3 mb-4 sm:mb-5">
           <div className="min-w-0">
@@ -303,26 +334,23 @@ function WorkspaceView() {
             </div>
           </div>
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-            {(() => {
-              const role = getSessionRole();
-              if (role === 'guest') {
-                const cookie = getSessionCookie();
-                const remaining = cookie && now > 0 ? Math.max(0, cookie.expiresAt - now) : 0;
-                const h = Math.floor(remaining / 3600000);
-                const m = Math.floor((remaining % 3600000) / 60000);
-                return (
-                  <span className="flex items-center gap-1 text-[7px] sm:text-[8px] font-mono px-1.5 sm:px-2 py-0.5 rounded-full border bg-blue-500/10 text-blue-400 border-blue-500/20">
-                    🎟 {h > 0 ? `${h}h ${m}m` : `${m}m`} left
-                  </span>
-                );
-              }
+            {!isAdmin && session ? (() => {
+              const remaining = Math.max(0, session.expiresAt - now);
+              const h = Math.floor(remaining / 3600000);
+              const m = Math.floor((remaining % 3600000) / 60000);
+              const s = Math.floor((remaining % 60000) / 1000);
               return (
-                <span className={`flex items-center gap-1 text-[7px] sm:text-[8px] font-mono px-1.5 sm:px-2 py-0.5 rounded-full border ${isLive ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20' : 'bg-red-500/10 text-red-400 border-red-500/20'}`}>
-                  <span className={`h-1 sm:h-1.5 w-1 sm:w-1.5 rounded-full ${isLive ? 'bg-emerald-500 animate-pulse' : 'bg-red-500'}`} />
-                  {isLive ? 'LIVE' : 'CACHED'}
+                <span className="flex items-center gap-1.5 text-[7px] sm:text-[8px] font-mono px-2 py-1 rounded-full border bg-blue-500/10 text-blue-400 border-blue-500/20">
+                  <span className="hidden sm:inline text-blue-300">{guestName}:</span>
+                  <span className="font-bold tracking-wider tabular-nums">{String(h).padStart(2,'0')}:{String(m).padStart(2,'0')}:{String(s).padStart(2,'0')}</span>
                 </span>
               );
-            })()}
+            })() : (
+              <span className={`flex items-center gap-1 text-[7px] sm:text-[8px] font-mono px-1.5 sm:px-2 py-0.5 rounded-full border ${isLive ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20' : 'bg-red-500/10 text-red-400 border-red-500/20'}`}>
+                <span className={`h-1 sm:h-1.5 w-1 sm:w-1.5 rounded-full ${isLive ? 'bg-emerald-500 animate-pulse' : 'bg-red-500'}`} />
+                {isLive ? 'LIVE' : 'CACHED'}
+              </span>
+            )}
           </div>
         </div>
 
@@ -373,7 +401,8 @@ function ShareAccessPanel() {
     if (diff <= 0) return 'Expired';
     const h = Math.floor(diff / 3600000);
     const m = Math.floor((diff % 3600000) / 60000);
-    return h > 0 ? `${h}h ${m}m` : `${m}m`;
+    const s = Math.floor((diff % 60000) / 1000);
+    return h > 0 ? `${h}h ${m}m ${s}s` : `${m}m ${s}s`;
   };
 
   const activeCodes = codes.filter(c => !c.used && c.expiresAt > (now || c.expiresAt));
@@ -381,7 +410,10 @@ function ShareAccessPanel() {
 
   return (
     <div className="border border-slate-800 bg-slate-900/20 rounded-xl p-3 sm:p-4">
-      <div className="text-[7px] font-bold text-slate-500 uppercase tracking-widest font-mono mb-2">🎟 Share Access</div>
+      <div className="flex items-center justify-between mb-2">
+        <div className="text-[7px] font-bold text-slate-500 uppercase tracking-widest font-mono">🎟 Share Access</div>
+        <span className="text-[7px] font-mono text-slate-600">{activeCodes.length} active</span>
+      </div>
       <div className="space-y-2">
         <input value={label} onChange={e => setLabel(e.target.value)}
           placeholder="Friend's name"
@@ -413,13 +445,20 @@ function ShareAccessPanel() {
         <div className="mt-2 space-y-1">
           <div className="text-[6px] font-bold text-slate-600 uppercase tracking-wider font-mono">Active ({activeCodes.length})</div>
           {activeCodes.map(g => (
-            <div key={g.code} className="flex items-center justify-between bg-slate-950/40 rounded px-1.5 sm:px-2 py-1 border border-slate-800/50">
+            <div key={g.code} className="flex items-center justify-between bg-slate-950/40 rounded px-1.5 sm:px-2 py-1.5 border border-slate-800/50 hover:border-slate-700/50 transition-all">
               <div className="flex-1 min-w-0">
-                <div className="text-[7px] font-bold font-mono text-white truncate">{g.label}</div>
-                <div className="text-[6px] font-mono text-slate-600">{g.code} · {formatTime(g.expiresAt)}</div>
+                <div className="flex items-center gap-1.5">
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500/70" />
+                  <div className="text-[7px] sm:text-[8px] font-bold font-mono text-white truncate">{g.label}</div>
+                </div>
+                <div className="text-[6px] font-mono text-slate-600 mt-0.5">
+                  <span className="text-blue-400/70 tracking-wider">{g.code}</span>
+                  <span className="mx-1">·</span>
+                  <span className="tabular-nums">{formatTime(g.expiresAt)}</span>
+                </div>
               </div>
               <button onClick={() => { revokeGuestCode(g.code); refresh(); }}
-                className="text-[8px] text-red-500 hover:text-red-400 ml-1 shrink-0">✕</button>
+                className="text-[8px] text-red-500/70 hover:text-red-400 ml-1 shrink-0 px-1 py-1 rounded hover:bg-red-500/10 transition-all">✕</button>
             </div>
           ))}
         </div>

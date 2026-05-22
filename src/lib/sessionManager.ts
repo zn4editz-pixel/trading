@@ -25,6 +25,7 @@ export interface SessionData {
   loginTime: number;
   expiresAt: number;
   role?: 'admin' | 'guest';
+  name?: string;
 }
 
 export function createSessionCookie(session: SessionData): void {

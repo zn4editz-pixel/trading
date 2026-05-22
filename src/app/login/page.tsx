@@ -54,7 +54,7 @@ export default function LoginPage() {
     if (!trimmed) { setErr('Enter your access code.'); return; }
     const guest = validateGuestCode(trimmed);
     if (!guest) { setErr('Invalid or expired access code. Contact the admin.'); return; }
-    createSessionCookie({ email: `guest:${guest.label}`, loginTime: Date.now(), expiresAt: guest.expiresAt, role: 'guest' });
+    createSessionCookie({ email: `guest:${guest.label}`, loginTime: Date.now(), expiresAt: guest.expiresAt, role: 'guest', name: guest.label });
     logActivity('guest_login', `Guest ${guest.label} via code ${trimmed}`);
     router.push('/dashboard');
     router.refresh();
@@ -171,7 +171,7 @@ export default function LoginPage() {
           ) : (
             <div className="space-y-4">
               <div className="text-center">
-                <div className="text-[10px] font-mono text-slate-400 mb-1">Enter your time-limited access code</div>
+                <div className="text-[10px] font-mono text-slate-400 mb-1">🔑 Enter your access code</div>
                 <div className="text-[7px] font-mono text-slate-600">Provided by the dashboard administrator</div>
               </div>
               <div>
