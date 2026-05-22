@@ -37,22 +37,6 @@ function SmoothTicker({ items }: { items: { ticker: string; price: number; chang
   const scrollRef = useRef<HTMLDivElement>(null);
   const posRef = useRef(0);
   const rafRef = useRef(0);
-  const itemRefs = useRef<(HTMLDivElement | null)[]>([]);
-
-  // Imperative DOM update — no React re-render stutter for price changes
-  useEffect(() => {
-    const els = itemRefs.current;
-    for (let i = 0; i < items.length; i++) {
-      const el = els[i];
-      if (!el) continue;
-      const spans = el.querySelectorAll('span');
-      if (spans.length >= 3) {
-        spans[1].textContent = `$${items[i].price.toFixed(2)}`;
-        spans[2].textContent = `${items[i].change >= 0 ? '+' : ''}${items[i].changePct.toFixed(2)}%`;
-        spans[2].className = items[i].change >= 0 ? 'text-emerald-400' : 'text-red-400';
-      }
-    }
-  }, [items]);
 
   // requestAnimationFrame scroll loop (independent of React renders)
   useEffect(() => {
@@ -75,11 +59,10 @@ function SmoothTicker({ items }: { items: { ticker: string; price: number; chang
   return (
     <div ref={scrollRef} className="flex whitespace-nowrap" style={{ willChange: 'transform' }}>
       {doubled.map((item, i) => (
-        <div key={i} ref={el => { itemRefs.current[i] = el; }}
-          className="flex items-center gap-1 sm:gap-2 sm:gap-4 text-[7px] sm:text-[8px] font-mono shrink-0 px-2 sm:px-4">
+        <div key={i} className="flex items-center gap-1 sm:gap-2 sm:gap-4 text-[7px] sm:text-[8px] font-mono shrink-0 px-2 sm:px-4">
           <span className="font-bold text-white">{item.ticker}</span>
-          <span className="text-slate-300">$0.00</span>
-          <span className="">0.00%</span>
+          <span className={`text-slate-300 ${item.ticker === '' ? '' : 'price-value'}`}>${item.price.toFixed(2)}</span>
+          <span className={`${item.change >= 0 ? 'text-emerald-400' : 'text-red-400'} price-change`}>{item.change >= 0 ? '+' : ''}{item.changePct.toFixed(2)}%</span>
         </div>
       ))}
     </div>

@@ -4,7 +4,7 @@ import { ALL_TICKERS, tickerToYahoo, getTickerName } from './marketConfig';
 import { type OHLC } from './technicalAnalysis';
 import { computeModelParams, predictWithModel, type MLModel } from './mlEngine';
 import YahooFinance from 'yahoo-finance2';
-import { markEngineRunning, markQuote, markMLCycle, markHistoryCount } from '@/app/api/health/route';
+import { markEngineRunning, markQuote, markMLCycle, markHistoryCount } from './engineState';
 
 const yahooFinance = new YahooFinance();
 const models = new Map<string, MLModel>();
@@ -125,8 +125,9 @@ export function startBackgroundEngine(): void {
   started = true;
   markEngineRunning();
 
-  process.on('SIGTERM', gracefulShutdown);
-  process.on('SIGINT', gracefulShutdown);
+  // Guard against listener accumulation on hot reload
+  if (process.listenerCount('SIGTERM') === 0) process.on('SIGTERM', gracefulShutdown);
+  if (process.listenerCount('SIGINT') === 0) process.on('SIGINT', gracefulShutdown);
 
   quoteTimer = setInterval(async () => {
     if (shuttingDown) return;
@@ -160,15 +161,10 @@ function gracefulShutdown(): void {
   if (quoteTimer) clearInterval(quoteTimer);
   if (mlTimer) clearTimeout(mlTimer);
 
-  const wait = activeFetches.size > 0 ? Promise.allSettled([...activeFetches]).then(() => {}) : Promise.resolve();
-  wait.then(() => {
+  if (activeFetches.size > 0) {
+    log(`Waiting for ${activeFetches.size} active fetch(es)...`);
+    Promise.allSettled([...activeFetches]).then(() => log('Shutdown complete'));
+  } else {
     log('Shutdown complete');
-    process.exit(0);
-  });
-
-  // Force exit after 10s
-  setTimeout(() => {
-    warn('Force exit after shutdown timeout');
-    process.exit(1);
-  }, 10000);
+  }
 }
