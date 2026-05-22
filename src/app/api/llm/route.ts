@@ -47,6 +47,40 @@ export async function POST(req: Request) {
       return NextResponse.json(result);
     }
 
+    if (body.action === 'raw-llm' && body.headline) {
+      // Direct test reproducing analyzeNewsWithLLM exactly
+      const { getApiConfig } = await import('@/lib/llmIntegration');
+      const cfg = getApiConfig();
+      if (!cfg) return NextResponse.json({ error: 'no config' }, { status: 502 });
+      const systemPrompt = `You are a financial news analyst. Analyze the given news headline and return ONLY a valid JSON object with these fields:
+{
+  "sentiment": "BULLISH" | "BEARISH" | "NEUTRAL",
+  "sentimentScore": 0-100,
+  "affectedTickers": ["list", "of", "relevant", "tickers"],
+  "impactLevel": "HIGH" | "MODERATE" | "LOW",
+  "reasoning": "brief explanation of analysis",
+  "keyEntities": ["company", "person", "market", "etc"],
+  "urgency": 0-100
+}`;
+      const userPrompt = `News source: ${body.source || ''}\nHeadline: ${body.headline}\nKnown related tickers: ${(body.tickers || []).join(', ') || 'none'}`;
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 20000);
+      try {
+        const raw = await fetch(cfg.url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${cfg.key}` },
+          body: JSON.stringify({ model: cfg.model, messages: [{ role: 'system', content: systemPrompt }, { role: 'user', content: userPrompt }], max_tokens: 250, temperature: 0.3 }),
+          signal: controller.signal,
+        });
+        clearTimeout(timer);
+        const text = await raw.text();
+        return NextResponse.json({ ok: raw.ok, status: raw.status, body: text.slice(0, 500), url: cfg.url, model: cfg.model });
+      } catch (e) {
+        clearTimeout(timer);
+        return NextResponse.json({ error: String(e), url: cfg.url, model: cfg.model }, { status: 502 });
+      }
+    }
+
     if (body.action === 'explain-prediction' && body.ticker) {
       const result = await generateLLMExplanation(
         body.ticker, body.direction || 'NEUTRAL', body.confidence || 50,
