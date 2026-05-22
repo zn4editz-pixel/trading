@@ -20,6 +20,11 @@ const TIMEFRAME_GROUPS = [
   { label: 'Day', items: ['1d', '1wk', '1mo'] as Timeframe[] },
 ];
 
+const REFRESH_MS: Record<string, number> = {
+  '1m': 15_000, '5m': 20_000, '15m': 30_000, '1h': 60_000,
+  '4h': 120_000, '1d': 60_000, '1wk': 300_000, '1mo': 300_000,
+};
+
 function makeSearchOptions(query: string): StockOption[] {
   const q = query.toUpperCase();
   if (!q) return [];
@@ -60,6 +65,8 @@ export default function TradingChart() {
   const [watchlist, setWatchlist] = useState<string[]>(getWatchlist);
   const [showWatchlist, setShowWatchlist] = useState(false);
   const [showAIPanel, setShowAIPanel] = useState(true);
+  const [lastUpdated, setLastUpdated] = useState(0);
+  const liveCandleRef = useRef<{ time: Time; open: number; high: number; low: number; close: number } | null>(null);
 
   const quoteData: QuoteData | undefined = selectedTicker.startsWith('^') ? indices[selectedTicker] : stocks[selectedTicker];
 
@@ -99,31 +106,68 @@ export default function TradingChart() {
   }, [candles]);
 
   const latestCandle = useMemo(() => {
-    if (candles.length === 0 || !quoteData?.price) return null;
+    if (candles.length === 0) return null;
     const last = candles[candles.length - 1];
-    return { time: last.time, open: quoteData.open || last.close, high: Math.max(quoteData.high || last.high, quoteData.price), low: Math.min(quoteData.low || last.low, quoteData.price), close: quoteData.price, volume: quoteData.volume || last.volume };
+    if (!quoteData?.price) return null;
+    const currentTime = last.time;
+    if (!liveCandleRef.current || liveCandleRef.current.time !== currentTime) {
+      liveCandleRef.current = { time: currentTime, open: last.open, high: last.high, low: last.low, close: last.close };
+    }
+    const ref = liveCandleRef.current;
+    ref.high = Math.max(ref.high, quoteData.price);
+    ref.low = Math.min(ref.low, quoteData.price);
+    ref.close = quoteData.price;
+    return { time: ref.time as Time, open: ref.open, high: ref.high, low: ref.low, close: ref.close, volume: quoteData.volume || last.volume };
   }, [candles, quoteData]);
 
-  // Fetch history with timeframe
+  // Fetch history with timeframe + real-time refresh polling
   useEffect(() => {
     let cancelled = false;
-    const clear = () => { cancelled = true; };
-    setTimeout(() => { if (!cancelled) setCandles([]); }, 0);
-    const isIntraday = ['1m', '5m', '15m', '1h', '4h'].includes(timeframe);
-    if (!isIntraday) {
-      const hist = getHistory(selectedTicker);
-      if (hist && hist.length >= 5 && timeframe === '1d') {
-        setCandles(toChartCandles(hist));
-        return clear;
+    let pollTimer: ReturnType<typeof setTimeout> | null = null;
+    const clear = () => { cancelled = true; if (pollTimer) clearTimeout(pollTimer); };
+    liveCandleRef.current = null;
+    setCandles([]);
+    setLastUpdated(0);
+
+    const fetchHistory = () => {
+      if (cancelled) return;
+      const isIntraday = ['1m', '5m', '15m', '1h', '4h'].includes(timeframe);
+      if (!isIntraday) {
+        const hist = getHistory(selectedTicker);
+        if (hist && hist.length >= 5 && timeframe === '1d') {
+          setCandles(toChartCandles(hist));
+          setLastUpdated(Date.now());
+          return;
+        }
       }
-    }
-    setHistoryLoading(true);
-    const yahooSym = selectedTicker.startsWith('^') ? selectedTicker : `${selectedTicker}.NS`;
-    fetch(`/api/history?symbol=${encodeURIComponent(yahooSym)}&interval=${timeframe}`)
-      .then(r => r.json())
-      .then(data => { if (!cancelled && data.candles && data.candles.length >= 5) { setCandles(toChartCandles(data.candles)); } })
-      .catch(() => {})
-      .finally(() => { if (!cancelled) setHistoryLoading(false); });
+      setHistoryLoading(true);
+      const yahooSym = selectedTicker.startsWith('^') ? selectedTicker : `${selectedTicker}.NS`;
+      fetch(`/api/history?symbol=${encodeURIComponent(yahooSym)}&interval=${timeframe}`)
+        .then(r => r.json())
+        .then(data => {
+          if (!cancelled && data.candles && data.candles.length >= 5) {
+            setCandles(toChartCandles(data.candles));
+            setLastUpdated(Date.now());
+          }
+        })
+        .catch(() => {})
+        .finally(() => { if (!cancelled) setHistoryLoading(false); });
+    };
+
+    fetchHistory();
+
+    // Poll for refresh at timeframe-appropriate intervals
+    const intervalMs = REFRESH_MS[timeframe] || 60_000;
+    const scheduleNext = () => {
+      if (cancelled) return;
+      pollTimer = setTimeout(() => {
+        if (cancelled) return;
+        fetchHistory();
+        scheduleNext();
+      }, intervalMs);
+    };
+    scheduleNext();
+
     return clear;
   }, [getHistory, selectedTicker, timeframe]);
 
@@ -314,7 +358,7 @@ export default function TradingChart() {
           </div>
         </div>
 
-        {/* OHLC - hidden on very small screens */}
+        {/* OHLC + real-time freshness */}
         <div className="hidden xs:flex items-center gap-2 sm:gap-3 text-[8px] sm:text-[10px] font-mono">
           {historyLoading ? (
             <span className="text-slate-500 text-[8px] animate-pulse">Loading...</span>
@@ -327,6 +371,12 @@ export default function TradingChart() {
               <div className="hidden sm:block h-3 w-px bg-slate-700/40" />
               <div className={`hidden sm:block font-bold ${ohlc.change >= 0 ? 'text-emerald-400' : 'text-red-400'}`}>{ohlc.change >= 0 ? '+' : ''}{ohlc.change.toFixed(2)} ({ohlc.changePercent >= 0 ? '+' : ''}{ohlc.changePercent.toFixed(2)}%)</div>
               <div className="hidden md:block text-slate-500">Vol: {(ohlc.volume / 1e6).toFixed(2)}M</div>
+              {lastUpdated > 0 && (
+                <div className="hidden lg:flex items-center gap-1 text-[7px] text-slate-600">
+                  <span className={`h-1 w-1 rounded-full ${Date.now() - lastUpdated < 30000 ? 'bg-emerald-500 animate-pulse' : 'bg-slate-600'}`} />
+                  {Math.round((Date.now() - lastUpdated) / 1000)}s ago
+                </div>
+              )}
             </>
           )}
         </div>
@@ -343,8 +393,8 @@ export default function TradingChart() {
             </span>
           )}
           <div className={`flex items-center gap-1.5 text-[8px] font-mono px-2 py-0.5 rounded-full border ${connectionStatus === 'live' ? 'text-emerald-400 bg-emerald-950/30 border-emerald-900/50' : 'text-slate-500 bg-slate-950/30 border-slate-800'}`}>
-            <span className={`h-1.5 w-1.5 rounded-full ${connectionStatus === 'live' ? 'bg-emerald-500 animate-pulse' : 'bg-slate-600'}`} />
-            {connectionStatus === 'live' ? 'LIVE' : connectionStatus.toUpperCase()}
+            <span className={`h-1.5 w-1.5 rounded-full ${Date.now() - lastUpdated < 60000 ? 'bg-emerald-500 animate-pulse' : connectionStatus === 'live' ? 'bg-emerald-500' : 'bg-slate-600'}`} />
+            {Date.now() - lastUpdated < 60000 ? 'RT' : connectionStatus === 'live' ? 'LIVE' : connectionStatus.toUpperCase()}
           </div>
         </div>
       </div>
