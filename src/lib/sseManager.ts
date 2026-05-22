@@ -1,8 +1,9 @@
 // SSE Manager — broadcasts engine's cached quote payload to connected clients.
 // Does NOT poll Yahoo Finance directly. Eliminates duplicate 1s fetch.
 // Relies entirely on backgroundEngine.ts which stores payload via markQuote().
+// Single source of truth: one SSE endpoint, one broadcast loop, zero external fetches.
 
-import { getEngineState } from './engineState';
+import { getEngineState, markSSEClients } from './engineState';
 
 type SSEController = ReadableStreamDefaultController<Uint8Array>;
 const clients = new Map<string, SSEController>();
@@ -29,6 +30,7 @@ function broadcast(): void {
 
 export function addStreamClient(id: string, controller: SSEController): void {
   clients.set(id, controller);
+  markSSEClients(clients.size);
   if (clients.size === 1) {
     broadcastTimer = setInterval(broadcast, 5000); // 5s broadcast, no fetch
     broadcast();
@@ -37,6 +39,7 @@ export function addStreamClient(id: string, controller: SSEController): void {
 
 export function removeStreamClient(id: string): void {
   clients.delete(id);
+  markSSEClients(clients.size);
   if (clients.size === 0 && broadcastTimer) {
     clearInterval(broadcastTimer);
     broadcastTimer = null;

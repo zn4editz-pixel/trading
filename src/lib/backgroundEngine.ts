@@ -5,8 +5,10 @@ import { type OHLC } from './technicalAnalysis';
 import { computeModelParams, predictWithModel, type MLModel } from './mlEngine';
 import { runAdaptiveLearning } from './ai/knowledgeBase';
 import YahooFinance from 'yahoo-finance2';
-import { markEngineRunning, markQuote, markMLCycle, markHistoryCount, markNewsCycle, markAILearning, markMacroShock, type ClassifiedNewsItem } from './engineState';
+import { markEngineRunning, markQuote, markMLCycle, markHistoryCount, markNewsCycle, markAILearning, markMacroShock, markMemoryMB, markError, markSSEClients, markActiveFetches, type ClassifiedNewsItem } from './engineState';
 import { classifySentiment } from './newsStore';
+
+const ENGINE_VERSION = '2.0.0-render';
 
 let _yh: InstanceType<typeof YahooFinance> | null = null;
 function yf() { if (!_yh) _yh = new YahooFinance(); return _yh; }
@@ -41,13 +43,41 @@ function checkMemory(): void {
   try {
     const usage = process.memoryUsage();
     const heapMB = Math.round(usage.heapUsed / 1024 / 1024);
+    markMemoryMB(heapMB);
     if (heapMB > 300) {
       warn(`High memory (${heapMB}MB), clearing caches`);
       historyCache.clear();
       seenHeadlines.clear();
       models.clear();
+      markError(`memory-pressure: ${heapMB}MB exceeded 300MB threshold`);
     }
   } catch { /* process.memoryUsage unavailable */ }
+}
+
+function startupDiagnostics(): void {
+  log(`Engine v${ENGINE_VERSION} starting`);
+  log(`Node ${process.version} on ${process.platform}`);
+  log(`Memory: ${Math.round(process.memoryUsage().heapUsed / 1024 / 1024)}MB heap`);
+  log(`PID: ${process.pid}`);
+  log(`CWD: ${process.cwd()}`);
+  log(`Render: ${process.env.RENDER || 'false'}, Vercel: ${process.env.VERCEL || 'false'}`);
+  log(`Supabase URL: ${process.env.NEXT_PUBLIC_SUPABASE_URL ? 'configured' : 'not set'}`);
+  log(`Service key: ${process.env.SUPABASE_SERVICE_KEY ? 'configured' : 'not set — predictions will not persist'}`);
+  log(`Tickers: ${ALL_TICKERS.length} configured`);
+}
+
+function processHealthBeat(): void {
+  setInterval(() => {
+    if (shuttingDown) return;
+    try {
+      const usage = process.memoryUsage();
+      const heapMB = Math.round(usage.heapUsed / 1024 / 1024);
+      markMemoryMB(heapMB);
+      if (heapMB > 300) {
+        warn(`Health beat: ${heapMB}MB — high memory`);
+      }
+    } catch { /* ignore */ }
+  }, 60000);
 }
 
 // === News helpers ===
@@ -234,14 +264,17 @@ async function runMLCycle(): Promise<void> {
   if (shuttingDown) return;
   log('ML cycle starting...');
   const supabase = getServiceClient();
+  if (!supabase) log('ML cycle: no Supabase service client — predictions not persisted');
   let trained = 0, preds = 0;
   for (const ticker of ALL_TICKERS) {
     if (shuttingDown) { log('ML cycle aborted — shutting down'); break; }
     try {
       const fetchPromise = rateLimitedHistory(ticker);
       activeFetches.add(fetchPromise);
+      markActiveFetches(activeFetches.size);
       const history = await fetchPromise;
       activeFetches.delete(fetchPromise);
+      markActiveFetches(activeFetches.size);
       if (!history || history.length < 80) continue;
       const result = computeModelParams(ticker, history, 5);
       if (!result) continue;
@@ -268,11 +301,13 @@ async function runMLCycle(): Promise<void> {
             model_samples: prediction.modelSamples,
           });
           activeFetches.add(dbPromise);
+          markActiveFetches(activeFetches.size);
           await dbPromise;
           activeFetches.delete(dbPromise);
-        } catch { /* supabase write failed */ }
+          markActiveFetches(activeFetches.size);
+        } catch (e) { markError(`ml-supabase: ${ticker} ${e}`); }
       }
-    } catch { /* ticker skipped */ }
+    } catch (e) { markError(`ml-ticker: ${ticker} ${e}`); }
     await new Promise(r => setTimeout(r, 1000)); // throttle: 500ms -> 1000ms
   }
   markMLCycle(trained, preds);
@@ -282,12 +317,15 @@ async function runMLCycle(): Promise<void> {
 export function startBackgroundEngine(): void {
   if (started) return;
   started = true;
+
+  startupDiagnostics();
   markEngineRunning();
+  processHealthBeat();
 
   try {
     if (typeof process !== 'undefined' && typeof (process as any).on === 'function') {
-      (process as any).on('SIGTERM', gracefulShutdown);
-      (process as any).on('SIGINT', gracefulShutdown);
+      (process as any).on('SIGTERM', () => gracefulShutdown('SIGTERM'));
+      (process as any).on('SIGINT', () => gracefulShutdown('SIGINT'));
     }
   } catch { /* process not fully available */ }
 
@@ -298,7 +336,7 @@ export function startBackgroundEngine(): void {
       const data = await fetchQuotesFromYahoo();
       const body = JSON.stringify({ ...data, timestamp: Date.now() });
       markQuote(body);
-    } catch (e) { warn(`Quote fetch failed: ${e}`); }
+    } catch (e) { warn(`Quote fetch failed: ${e}`); markError(`quote-fetch: ${e}`); }
     checkMemory();
   }, 3000);
 
@@ -306,13 +344,13 @@ export function startBackgroundEngine(): void {
   const scheduleML = () => {
     if (shuttingDown) return;
     mlTimer = setTimeout(async () => {
-      try { await runMLCycle(); } catch (e) { warn(`ML cycle error: ${e}`); }
+      try { await runMLCycle(); } catch (e) { warn(`ML cycle error: ${e}`); markError(`ml-cycle: ${e}`); }
       scheduleML();
     }, 5 * 60 * 1000);
   };
   // First ML cycle delayed to 30s (was 10s) — let cold start settle
   mlTimer = setTimeout(async () => {
-    try { await runMLCycle(); } catch (e) { warn(`Initial ML cycle error: ${e}`); }
+    try { await runMLCycle(); } catch (e) { warn(`Initial ML cycle error: ${e}`); markError(`initial-ml: ${e}`); }
     scheduleML();
   }, 30000);
 
@@ -330,19 +368,22 @@ export function startBackgroundEngine(): void {
   }, 1200000);
   setTimeout(() => runAILearningCycle(), 180000); // first at 3min (was 2min)
 
-  log('Engine started — throttled 3s quotes, staggered cold start');
+  log(`Engine v${ENGINE_VERSION} started — 3s quotes, 5min ML, 3min news, 20min AI`);
+  log(`Render platform: ${process.env.RENDER ? 'yes' : 'no'}`);
 }
 
-function gracefulShutdown(): void {
+function gracefulShutdown(signal?: string): void {
   if (shuttingDown) return;
   shuttingDown = true;
-  log('Shutting down gracefully...');
-  if (quoteTimer) clearInterval(quoteTimer);
-  if (mlTimer) clearTimeout(mlTimer);
-  if (newsTimer) clearInterval(newsTimer);
-  if (aiTimer) clearInterval(aiTimer);
-  if (activeFetches.size > 0) {
-    log(`Waiting for ${activeFetches.size} active fetch(es)...`);
+  log(`Shutting down (${signal || 'unknown'})...`);
+  if (quoteTimer) { clearInterval(quoteTimer); quoteTimer = null; }
+  if (mlTimer) { clearTimeout(mlTimer); mlTimer = null; }
+  if (newsTimer) { clearInterval(newsTimer); newsTimer = null; }
+  if (aiTimer) { clearInterval(aiTimer); aiTimer = null; }
+  markEngineRunning(); // keep state accessible but indicate stopped
+  const fetches = activeFetches.size;
+  if (fetches > 0) {
+    log(`Waiting for ${fetches} active fetch(es)...`);
     Promise.allSettled([...activeFetches]).then(() => log('Shutdown complete'));
-  } else log('Shutdown complete');
+  } else { log('Shutdown complete'); }
 }

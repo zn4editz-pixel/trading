@@ -6,6 +6,7 @@ export interface ClassifiedNewsItem {
 
 export interface EngineHealth {
   running: boolean;
+  startedAt: number;
   lastQuote: number;
   lastMLCycle: number;
   modelsTrained: number;
@@ -17,40 +18,68 @@ export interface EngineHealth {
   aiLearningResult: string;
   macroShockActive: boolean;
   macroShockInfo: string;
-  // Latest quotes payload (for SSE broadcast, avoids duplicate fetch)
   quotesPayload: string | null;
+  sseClients: number;
+  memoryMB: number;
+  activeFetches: number;
+  lastMemoryCheck: number;
+  lastShutdownSignal: string;
+  cycleCounters: {
+    quotes: number;
+    ml: number;
+    news: number;
+    ai: number;
+  };
+  errors: string[];
 }
 
 const state: EngineHealth = {
-  running: false, lastQuote: 0, lastMLCycle: 0,
+  running: false, startedAt: 0, lastQuote: 0, lastMLCycle: 0,
   modelsTrained: 0, predictionsStored: 0, historyEntries: 0,
   lastNewsCycle: 0, newsItems: [],
   lastAILearning: 0, aiLearningResult: '',
   macroShockActive: false, macroShockInfo: '',
   quotesPayload: null,
+  sseClients: 0,
+  memoryMB: 0,
+  activeFetches: 0,
+  lastMemoryCheck: 0,
+  lastShutdownSignal: '',
+  cycleCounters: { quotes: 0, ml: 0, news: 0, ai: 0 },
+  errors: [],
 };
 
 export function getEngineState(): EngineHealth { return state; }
 
 const MAX_NEWS_ITEMS = 50;
 
-export function markEngineRunning() { state.running = true; }
-export function markQuote(payload?: string) { state.lastQuote = Date.now(); if (payload) state.quotesPayload = payload; }
+export function markEngineRunning() { state.running = true; state.startedAt = Date.now(); }
+export function markQuote(payload?: string) { state.lastQuote = Date.now(); if (payload) state.quotesPayload = payload; state.cycleCounters.quotes++; }
 export function markMLCycle(trained: number, stored: number) {
   state.lastMLCycle = Date.now();
   state.modelsTrained = trained;
   state.predictionsStored = stored;
+  state.cycleCounters.ml++;
 }
 export function markHistoryCount(n: number) { state.historyEntries = n; }
 export function markNewsCycle(items: ClassifiedNewsItem[]) {
   state.lastNewsCycle = Date.now();
   state.newsItems = items.slice(0, MAX_NEWS_ITEMS);
+  state.cycleCounters.news++;
 }
 export function markAILearning(result: string) {
   state.lastAILearning = Date.now();
   state.aiLearningResult = result;
+  state.cycleCounters.ai++;
 }
 export function markMacroShock(active: boolean, info: string) {
   state.macroShockActive = active;
   state.macroShockInfo = info;
+}
+export function markMemoryMB(mb: number) { state.memoryMB = mb; state.lastMemoryCheck = Date.now(); }
+export function markSSEClients(n: number) { state.sseClients = n; }
+export function markActiveFetches(n: number) { state.activeFetches = n; }
+export function markError(msg: string) {
+  state.errors.push(msg);
+  if (state.errors.length > 100) state.errors.splice(0, state.errors.length - 100);
 }

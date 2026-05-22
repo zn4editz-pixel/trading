@@ -1,15 +1,25 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# AI-Trader VPS Deployment Script
-# Usage: bash deploy.sh [--port 3000]
+# AI-Trader Deployment Script (Render or VPS)
+# Deploy to Render: push to GitHub, Render auto-deploys via render.yaml
+# Deploy to VPS: bash deploy.sh [--port 3000]
 # Requires: Node.js 20+, git, npm
 
 PORT="${2:-3000}"
 APP_DIR="$HOME/trading-dashboard"
 LOG_DIR="$HOME/logs"
 
-echo "=== AI-Trader VPS Deployment ==="
+echo "=== AI-Trader Deployment ==="
+echo "Platform: ${RENDER:-"VPS/Manual"}"
+
+# Skip build steps on Render — Render handles build via render.yaml
+if [ -n "${RENDER:-}" ]; then
+  echo "Render detected. Build is handled by Render's build pipeline."
+  echo "Ensure RENDER=true is set in Render environment variables."
+  echo "The background engine will start automatically via instrumentation.ts."
+  exit 0
+fi
 
 # 1. Clone/pull latest code
 if [ -d "$APP_DIR" ]; then
