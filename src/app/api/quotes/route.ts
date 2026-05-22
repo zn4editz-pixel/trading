@@ -1,6 +1,6 @@
 import { fetchQuotesFromYahoo } from '@/lib/quoteFetcher';
 
-const cache: { data: Response | null; timestamp: number; promise: Promise<Response> | null } = {
+const cache: { data: string | null; timestamp: number; promise: Promise<string> | null } = {
   data: null, timestamp: 0, promise: null,
 };
 const CACHE_TTL = 2_000;
@@ -9,30 +9,28 @@ export async function GET() {
   const now = Date.now();
 
   if (cache.data && now - cache.timestamp < CACHE_TTL) {
-    return cache.data.clone();
+    return new Response(cache.data, { status: 200, headers: { 'content-type': 'application/json' } });
   }
 
   if (cache.promise) {
-    if (cache.data) return cache.data.clone();
-    return (await cache.promise).clone();
+    const body = await cache.promise;
+    return new Response(body, { status: 200, headers: { 'content-type': 'application/json' } });
   }
 
   cache.promise = (async () => {
     try {
       const data = await fetchQuotesFromYahoo();
       const body = JSON.stringify({ ...data, timestamp: Date.now() });
-      const response = new Response(body, { status: 200, headers: { 'content-type': 'application/json' } });
-      cache.data = response;
+      cache.data = body;
       cache.timestamp = Date.now();
-      return response;
+      return body;
     } catch (error) {
-      const body = JSON.stringify({ error: error instanceof Error ? error.message : 'Unknown error', timestamp: Date.now() });
-      return new Response(body, { status: 500, headers: { 'content-type': 'application/json' } });
+      return JSON.stringify({ error: error instanceof Error ? error.message : 'Unknown error', timestamp: Date.now() });
     } finally {
       cache.promise = null;
     }
   })();
 
-  if (cache.data) return cache.data.clone();
-  return (await cache.promise).clone();
+  const body = await cache.promise;
+  return new Response(body, { status: 200, headers: { 'content-type': 'application/json' } });
 }
