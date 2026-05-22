@@ -92,12 +92,15 @@ export function MarketDataProvider({ children }: { children: React.ReactNode }) 
     }
   }, []);
 
-  const fetchQuotes = useCallback(async () => {
+  const fetchQuotes = useCallback(async (prefetchedData?: { stocks?: Record<string, QuoteResponse>; indices?: Record<string, QuoteResponse> }) => {
     try {
-      const res = await fetch('/api/quotes');
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const data: { stocks?: Record<string, QuoteResponse>; indices?: Record<string, QuoteResponse>; error?: string } = await res.json();
-      if (data.error) throw new Error(data.error);
+      const data = prefetchedData || await (async () => {
+        const res = await fetch('/api/quotes');
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const d: { stocks?: Record<string, QuoteResponse>; indices?: Record<string, QuoteResponse>; error?: string } = await res.json();
+        if (d.error) throw new Error(d.error);
+        return d;
+      })();
 
       const now = Date.now();
       const newStocks: Record<string, QuoteData> = {};
@@ -120,7 +123,6 @@ export function MarketDataProvider({ children }: { children: React.ReactNode }) 
           };
           newStocks[ticker] = entry;
           lastReal.current[ticker] = { price: info.price, prevClose: info.prevClose || info.price, volume: info.volume || 0, time: now };
-          // Track running session high/low
           if (!sessionHL.current[ticker] || sessionHL.current[ticker].day !== today) {
             sessionHL.current[ticker] = { high: entry.high, low: entry.low, open: entry.open, day: today };
           } else {
@@ -159,23 +161,41 @@ export function MarketDataProvider({ children }: { children: React.ReactNode }) 
     }
   }, []);
 
-  // Fetch real data every 3 seconds for real-time updates (5s when tab hidden)
+  // Real-time via SSE with polling fallback
   useEffect(() => {
-    let timer: ReturnType<typeof setInterval>;
-    const startPolling = (ms: number) => {
-      clearInterval(timer);
-      timer = setInterval(fetchQuotes, ms);
-    };
-    startPolling(3000);
-    fetchQuotes();
+    let source: EventSource | null = null;
+    let fallbackTimer: ReturnType<typeof setTimeout> | null = null;
+    let fallbackPollTimer: ReturnType<typeof setInterval> | null = null;
 
-    const onVisChange = () => {
-      startPolling(document.hidden ? 5000 : 3000);
-    };
-    document.addEventListener('visibilitychange', onVisChange);
+    function startPollingFallback() {
+      if (fallbackPollTimer) return;
+      fallbackPollTimer = setInterval(() => fetchQuotes(), 3000);
+      fetchQuotes();
+    }
+
+    function stopPollingFallback() {
+      if (fallbackPollTimer) { clearInterval(fallbackPollTimer); fallbackPollTimer = null; }
+    }
+
+    try {
+      source = new EventSource('/api/stream');
+      source.addEventListener('quote', (e: MessageEvent) => {
+        if (fallbackTimer) { clearTimeout(fallbackTimer); fallbackTimer = null; }
+        stopPollingFallback();
+        try { fetchQuotes(JSON.parse(e.data)); } catch { /* skip malformed event */ }
+      });
+      fallbackTimer = setTimeout(() => {
+        if (source) { source.close(); source = null; }
+        startPollingFallback();
+      }, 5000);
+    } catch {
+      startPollingFallback();
+    }
+
     return () => {
-      clearInterval(timer);
-      document.removeEventListener('visibilitychange', onVisChange);
+      if (source) source.close();
+      if (fallbackTimer) clearTimeout(fallbackTimer);
+      stopPollingFallback();
     };
   }, [fetchQuotes]);
 
