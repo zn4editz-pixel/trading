@@ -161,42 +161,36 @@ export function MarketDataProvider({ children }: { children: React.ReactNode }) 
     }
   }, []);
 
-  // Real-time via SSE with polling fallback
+  // Always-on polling every 3s (5s when tab hidden) — primary data source
+  useEffect(() => {
+    let timer: ReturnType<typeof setInterval>;
+    const startPoll = (ms: number) => {
+      clearInterval(timer);
+      timer = setInterval(() => fetchQuotes(), ms);
+    };
+    startPoll(3000);
+    fetchQuotes();
+
+    const onVisChange = () => { startPoll(document.hidden ? 5000 : 3000); };
+    document.addEventListener('visibilitychange', onVisChange);
+
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisChange);
+    };
+  }, [fetchQuotes]);
+
+  // SSE optimization: receives push updates when available (bonus, not required)
   useEffect(() => {
     let source: EventSource | null = null;
-    let fallbackTimer: ReturnType<typeof setTimeout> | null = null;
-    let fallbackPollTimer: ReturnType<typeof setInterval> | null = null;
-
-    function startPollingFallback() {
-      if (fallbackPollTimer) return;
-      fallbackPollTimer = setInterval(() => fetchQuotes(), 3000);
-      fetchQuotes();
-    }
-
-    function stopPollingFallback() {
-      if (fallbackPollTimer) { clearInterval(fallbackPollTimer); fallbackPollTimer = null; }
-    }
-
     try {
       source = new EventSource('/api/stream');
       source.addEventListener('quote', (e: MessageEvent) => {
-        if (fallbackTimer) { clearTimeout(fallbackTimer); fallbackTimer = null; }
-        stopPollingFallback();
-        try { fetchQuotes(JSON.parse(e.data)); } catch { /* skip malformed event */ }
+        try { fetchQuotes(JSON.parse(e.data)); } catch { /* skip */ }
       });
-      fallbackTimer = setTimeout(() => {
-        if (source) { source.close(); source = null; }
-        startPollingFallback();
-      }, 5000);
-    } catch {
-      startPollingFallback();
-    }
+    } catch { /* SSE unavailable, polling handles updates */ }
 
-    return () => {
-      if (source) source.close();
-      if (fallbackTimer) clearTimeout(fallbackTimer);
-      stopPollingFallback();
-    };
+    return () => { if (source) source.close(); };
   }, [fetchQuotes]);
 
   // Manage drift timer: only runs when isLive is true, freezes when disconnected

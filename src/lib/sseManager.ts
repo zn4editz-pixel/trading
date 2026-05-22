@@ -1,12 +1,23 @@
+import { fetchQuotesFromYahoo } from '@/lib/quoteFetcher';
+
 type SSEController = ReadableStreamDefaultController<Uint8Array>;
-type ClientEntry = { controller: SSEController; baseUrl: string };
+type ClientEntry = { controller: SSEController };
 
 const clients = new Map<string, ClientEntry>();
 const encoder = new TextEncoder();
 let pollTimer: ReturnType<typeof setInterval> | null = null;
 let lastQuotes: string | null = null;
 
-let activeBaseUrl = '';
+async function pollQuotes(): Promise<void> {
+  try {
+    const data = await fetchQuotesFromYahoo();
+    const payload = `event: quote\ndata: ${JSON.stringify(data)}\n\n`;
+    lastQuotes = payload;
+    broadcast(payload);
+  } catch {
+    if (lastQuotes) broadcast(lastQuotes);
+  }
+}
 
 function broadcast(payload: string): void {
   const encoded = encoder.encode(payload);
@@ -14,7 +25,6 @@ function broadcast(payload: string): void {
     try {
       entry.controller.enqueue(encoded);
     } catch {
-      entry.controller.close();
       clients.delete(id);
     }
   }
@@ -24,25 +34,8 @@ function broadcast(payload: string): void {
   }
 }
 
-async function pollQuotes(): Promise<void> {
-  if (!activeBaseUrl) return;
-  try {
-    const res = await fetch(`${activeBaseUrl}/api/quotes`);
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const data = await res.json();
-    if (data.error) throw new Error(data.error);
-    const payload = `event: quote\ndata: ${JSON.stringify(data)}\n\n`;
-    lastQuotes = payload;
-    broadcast(payload);
-  } catch {
-    if (lastQuotes) broadcast(lastQuotes);
-    broadcast(': poll-error\n\n');
-  }
-}
-
-export function addStreamClient(id: string, controller: SSEController, baseUrl: string): void {
-  clients.set(id, { controller, baseUrl });
-  activeBaseUrl = baseUrl;
+export function addStreamClient(id: string, controller: SSEController): void {
+  clients.set(id, { controller });
   if (clients.size === 1) {
     pollTimer = setInterval(pollQuotes, 3000);
     pollQuotes();
@@ -55,13 +48,5 @@ export function removeStreamClient(id: string): void {
     clearInterval(pollTimer);
     pollTimer = null;
     lastQuotes = null;
-  }
-}
-
-export function writeSSE(controller: SSEController, message: string): void {
-  try {
-    controller.enqueue(encoder.encode(message));
-  } catch {
-    /* stream closed */
   }
 }

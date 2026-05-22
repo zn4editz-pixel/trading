@@ -6,16 +6,13 @@ export const runtime = 'nodejs';
 
 export function GET(request: NextRequest) {
   const id = Math.random().toString(36).slice(2, 10);
-  const baseUrl = new URL(request.url).origin;
 
   const stream = new ReadableStream<Uint8Array>({
     start(controller) {
-      addStreamClient(id, controller, baseUrl);
+      addStreamClient(id, controller);
 
       const hb = setInterval(() => {
-        try {
-          controller.enqueue(new TextEncoder().encode(': hb\n\n'));
-        } catch { clearInterval(hb); }
+        try { controller.enqueue(new TextEncoder().encode(': hb\n\n')); } catch { clearInterval(hb); }
       }, 30000);
 
       if (request.signal) {
