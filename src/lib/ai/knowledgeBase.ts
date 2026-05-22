@@ -41,14 +41,6 @@ async function fetchWeightsFromCloud(): Promise<IndicatorWeightSet | null> {
   } catch { return null; }
 }
 
-async function pushWeightsToCloud(ws: IndicatorWeightSet): Promise<void> {
-  if (!isSupabaseActive()) return;
-  try {
-    const supabase = getSupabase();
-    await (supabase.from('ai_evolution_logs') as any).insert({ weights: ws.weights, default_weight: ws.defaultWeight, total_samples: ws.totalSamples, recorded_at: Date.now() });
-  } catch { /* fire-and-forget */ }
-}
-
 export function getAllIndicatorPerformance(): Record<string, IndicatorPerformanceRecord> {
   return load<Record<string, IndicatorPerformanceRecord>>('indicator_performance') || {};
 }
@@ -203,7 +195,6 @@ export function getCurrentWeights(): IndicatorWeightSet {
 
 export function saveWeights(ws: IndicatorWeightSet): void {
   save('indicator_weights', ws);
-  pushWeightsToCloud(ws);
 }
 
 // Hydrate weights from Supabase — call once on app load

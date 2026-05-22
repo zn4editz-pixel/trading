@@ -4,10 +4,15 @@ import type { Database } from './supabase-types';
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!;
 const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!;
 
+let _client: ReturnType<typeof createClient<Database>> | null = null;
+
 export function getSupabase() {
-  return createClient<Database>(supabaseUrl, supabaseAnonKey, {
-    auth: { persistSession: true, autoRefreshToken: true },
-  });
+  if (!_client) {
+    _client = createClient<Database>(supabaseUrl, supabaseAnonKey, {
+      auth: { persistSession: true, autoRefreshToken: true },
+    });
+  }
+  return _client;
 }
 
 export function getServiceClient() {

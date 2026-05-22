@@ -4,8 +4,6 @@
 import { heavyGet, heavySet } from './db';
 import { getResolvedPredictions, getAllPredictions, addPrediction, type StoredPrediction } from './predictionStore';
 import { runAILearningOnResolved } from './aiLearningIntegration';
-import { isSupabaseActive } from './dataSync';
-import { getSupabase } from './supabase';
 import type { TAIndicators } from './technicalAnalysis';
 import { classifyRegime } from './regimeClassifier';
 import type { MarketSession } from './marketSession';
@@ -84,9 +82,6 @@ function saveRecords(records: ExperienceRecord[]) {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(sliced));
     heavySet(STORAGE_KEY, sliced).catch(() => {});
   } catch { /* ignore */ }
-  // Archive to Supabase (async, fire-and-forget)
-  const newRecords = records.slice(-MAX_RECORDS);
-  pushRecordsToCloud(newRecords);
 }
 
 export async function hydrateExperienceFromDB(): Promise<void> {
@@ -96,41 +91,6 @@ export async function hydrateExperienceFromDB(): Promise<void> {
       try { localStorage.setItem(STORAGE_KEY, JSON.stringify(stored)); } catch { /* ignore */ }
     }
   } catch { /* fallback to localStorage */ }
-}
-
-async function pushRecordsToCloud(records: ExperienceRecord[]): Promise<void> {
-  if (!isSupabaseActive() || records.length === 0) return;
-  try {
-    const supabase = getSupabase();
-    const existingIds = new Set<string>();
-    interface ArchiveIdRow { prediction_id: string }
-    const { data } = await supabase.from('resolved_predictions_archive').select('prediction_id').limit(5000) as unknown as { data: ArchiveIdRow[] | null };
-    if (data) for (const r of data) existingIds.add(r.prediction_id);
-    const toInsert = records.filter(r => !existingIds.has(r.predictionId)).map(r => ({
-      prediction_id: r.predictionId,
-      ticker: r.ticker,
-      direction: r.direction,
-      result: r.result,
-      accuracy_percent: r.accuracyPercent,
-      deviation_percent: r.deviationPercent,
-      confidence: r.confidence,
-      regime: r.regime,
-      day_of_week: r.dayOfWeek,
-      session_label: r.sessionLabel,
-      rsi: r.rsi,
-      adx: r.adx,
-      macd_histogram: r.macdHistogram,
-      pct_change: r.pctChange,
-      entry_price: 0,
-      actual_price: 0,
-      created_at: r.createdAt,
-      resolved_at: r.resolvedAt,
-      archived_at: Date.now(),
-    }));
-    if (toInsert.length > 0) {
-      await (supabase.from('resolved_predictions_archive') as any).upsert(toInsert);
-    }
-  } catch { /* fire-and-forget */ }
 }
 
 export function recordExperience(): { recorded: number; analyzedViaAI: number } {
