@@ -11,9 +11,10 @@ export function GET(request: NextRequest) {
     start(controller) {
       addStreamClient(id, controller);
 
+      // Shorter heartbeat (15s vs 30s) for Render — detects dead clients faster
       const hb = setInterval(() => {
         try { controller.enqueue(new TextEncoder().encode(': hb\n\n')); } catch { clearInterval(hb); }
-      }, 30000);
+      }, 15000);
 
       if (request.signal) {
         request.signal.addEventListener('abort', () => {

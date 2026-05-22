@@ -48,6 +48,8 @@ export function useMarketData() {
   return useContext(MarketContext);
 }
 
+const BATCH_SIZE = 10; // batch history fetches to reduce cold-start CPU spike
+
 export function MarketDataProvider({ children }: { children: React.ReactNode }) {
   const [stocks, setStocks] = useState<Record<string, QuoteData>>({});
   const [indices, setIndices] = useState<Record<string, QuoteData>>({});
@@ -61,35 +63,38 @@ export function MarketDataProvider({ children }: { children: React.ReactNode }) 
   const failCount = useRef(0);
   const historyFetched = useRef(false);
   const driftTimerRef = useRef<NodeJS.Timeout | null>(null);
+  const reconnectAttempts = useRef(0);
 
-  // Fetch historical OHLC data for all tickers on mount
+  // Batch history fetch to avoid 100+ parallel requests on cold start
   useEffect(() => {
     if (historyFetched.current) return;
     historyFetched.current = true;
-    const allTickers = [...Object.keys(YAHOO_TO_TICKER).map(k => YAHOO_TO_TICKER[k]), ...INTERNATIONAL_TICKERS];
-    const deduped = [...new Set(allTickers)];
+    const allTickers = [...new Set([...Object.keys(YAHOO_TO_TICKER).map(k => YAHOO_TO_TICKER[k]), ...INTERNATIONAL_TICKERS])];
     const cache: Record<string, OHLC[]> = {};
     let completed = 0;
 
-    for (const ticker of deduped) {
-      const yahooSym = TICKER_TO_YAHOO[ticker];
-      if (!yahooSym) { completed++; continue; }
-      fetch(`/api/history?symbol=${encodeURIComponent(yahooSym)}`)
-        .then(r => r.json())
-        .then(data => {
-          if (data.candles && data.candles.length > 1) {
-            cache[ticker] = data.candles;
-          }
-        })
-        .catch(() => { /* individual history fetch failure is non-fatal */ })
-        .finally(() => {
-          completed++;
-          if (completed >= deduped.length) {
-            setHistoryCache(cache);
-            setHistoryLoading(false);
-          }
-        });
+    async function fetchBatch(tickers: string[]) {
+      for (const ticker of tickers) {
+        const yahooSym = TICKER_TO_YAHOO[ticker];
+        if (!yahooSym) { completed++; continue; }
+        try {
+          const res = await fetch(`/api/history?symbol=${encodeURIComponent(yahooSym)}`);
+          const data = await res.json();
+          if (data.candles && data.candles.length > 1) cache[ticker] = data.candles;
+        } catch { /* non-fatal */ }
+        completed++;
+      }
     }
+
+    // Process in batches of BATCH_SIZE
+    (async () => {
+      for (let i = 0; i < allTickers.length; i += BATCH_SIZE) {
+        const batch = allTickers.slice(i, i + BATCH_SIZE);
+        await fetchBatch(batch);
+      }
+      setHistoryCache(cache);
+      setHistoryLoading(false);
+    })();
   }, []);
 
   const fetchQuotes = useCallback(async (prefetchedData?: { stocks?: Record<string, QuoteResponse>; indices?: Record<string, QuoteResponse> }) => {
@@ -150,6 +155,7 @@ export function MarketDataProvider({ children }: { children: React.ReactNode }) 
       setIsLive(true);
       setConnectionStatus('live');
       failCount.current = 0;
+      reconnectAttempts.current = 0; // reset SSE backoff on successful poll
     } catch {
       failCount.current++;
       if (failCount.current >= 3) {
@@ -161,84 +167,79 @@ export function MarketDataProvider({ children }: { children: React.ReactNode }) 
     }
   }, []);
 
-  // Always-on polling every 3s (5s when tab hidden) — primary data source
+  // Throttled polling: 3s (was 1s), 5s when hidden
   useEffect(() => {
     let timer: ReturnType<typeof setInterval>;
     const startPoll = (ms: number) => {
       clearInterval(timer);
       timer = setInterval(() => fetchQuotes(), ms);
     };
-    startPoll(1000);
+    startPoll(3000);
     fetchQuotes();
-
-    const onVisChange = () => { startPoll(document.hidden ? 2000 : 1000); };
+    const onVisChange = () => { startPoll(document.hidden ? 5000 : 3000); };
     document.addEventListener('visibilitychange', onVisChange);
-
     return () => {
       clearInterval(timer);
       document.removeEventListener('visibilitychange', onVisChange);
     };
   }, [fetchQuotes]);
 
-  // SSE optimization: receives push updates when available (bonus, not required)
+  // SSE with exponential backoff reconnection
   useEffect(() => {
     let source: EventSource | null = null;
-    try {
-      source = new EventSource('/api/stream');
-      source.addEventListener('quote', (e: MessageEvent) => {
-        try { fetchQuotes(JSON.parse(e.data)); } catch { /* skip */ }
-      });
-    } catch { /* SSE unavailable, polling handles updates */ }
+    let retryTimer: ReturnType<typeof setTimeout> | null = null;
 
-    return () => { if (source) source.close(); };
+    function connect() {
+      try {
+        source = new EventSource('/api/stream');
+        source.addEventListener('quote', (e: MessageEvent) => {
+          try { fetchQuotes(JSON.parse(e.data)); } catch { /* skip */ }
+          reconnectAttempts.current = 0; // reset on success
+        });
+        source.onerror = () => {
+          source?.close();
+          const delay = Math.min(30000, 1000 * Math.pow(2, reconnectAttempts.current));
+          reconnectAttempts.current++;
+          retryTimer = setTimeout(connect, delay);
+        };
+      } catch { /* SSE unavailable */ }
+    }
+
+    connect();
+    return () => {
+      if (source) source.close();
+      if (retryTimer) clearTimeout(retryTimer);
+    };
   }, [fetchQuotes]);
 
-  // Manage drift timer: only runs when isLive is true, freezes when disconnected
+  // Drift mode: freeze prices, only update timestamp — but avoid object creation GC pressure
   const isLiveRef = useRef(isLive);
   useEffect(() => { isLiveRef.current = isLive; }, [isLive]);
 
   useEffect(() => {
     function clearDrift() {
-      if (driftTimerRef.current) {
-        clearInterval(driftTimerRef.current);
-        driftTimerRef.current = null;
-      }
+      if (driftTimerRef.current) { clearInterval(driftTimerRef.current); driftTimerRef.current = null; }
       setIsDrifting(false);
     }
-
     function startDrift() {
       if (driftTimerRef.current) return;
       setIsDrifting(true);
       driftTimerRef.current = setInterval(() => {
-        if (!isLiveRef.current) {
-          clearDrift();
-          return;
-        }
-        // Drift mode: freeze last real prices, update timestamps only.
-        // No synthetic price generation — prevents fake analytics on fabricated data.
+        if (!isLiveRef.current) { clearDrift(); return; }
+        const ts = Date.now();
         setStocks(prev => {
           const next: Record<string, QuoteData> = {};
-          for (const [ticker, s] of Object.entries(prev)) {
-            next[ticker] = { ...s, timestamp: Date.now() };
-          }
+          for (const [ticker, s] of Object.entries(prev)) next[ticker] = { ...s, timestamp: ts };
           return next;
         });
         setIndices(prev => {
           const next: Record<string, QuoteData> = {};
-          for (const [sym, s] of Object.entries(prev)) {
-            next[sym] = { ...s, timestamp: Date.now() };
-          }
+          for (const [sym, s] of Object.entries(prev)) next[sym] = { ...s, timestamp: ts };
           return next;
         });
-      }, 1000);
+      }, 3000); // throttled drift: was 1s
     }
-
-    if (isLive) {
-      startDrift();
-    } else {
-      clearDrift();
-    }
-
+    if (isLive) startDrift(); else clearDrift();
     return () => clearDrift();
   }, [isLive]);
 

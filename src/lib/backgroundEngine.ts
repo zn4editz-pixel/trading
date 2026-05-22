@@ -11,13 +11,14 @@ import { classifySentiment } from './newsStore';
 let _yh: InstanceType<typeof YahooFinance> | null = null;
 function yf() { if (!_yh) _yh = new YahooFinance(); return _yh; }
 const models = new Map<string, MLModel>();
+const MAX_MODELS = 100; // bounded to prevent memory leak
 
 const historyCache = new Map<string, { candles: OHLC[]; fetchedAt: number }>();
-const MAX_CACHE_ENTRIES = 120;
+const MAX_CACHE_ENTRIES = 60;   // reduced from 120 for memory
 const HISTORY_TTL = 60 * 60 * 1000;
 
 let lastHistoryCall = 0;
-const HISTORY_MIN_INTERVAL = 1500;
+const HISTORY_MIN_INTERVAL = 2000; // increased from 1500 for rate limiting
 
 let shuttingDown = false;
 let quoteTimer: ReturnType<typeof setInterval> | null = null;
@@ -30,6 +31,24 @@ let started = false;
 
 function log(msg: string) { console.log(`[Engine] ${msg}`); }
 function warn(msg: string) { console.warn(`[Engine] ${msg}`); }
+
+// Memory pressure: clear caches if heap grows (Render 512MB limit)
+let lastMemoryCheck = 0;
+function checkMemory(): void {
+  const now = Date.now();
+  if (now - lastMemoryCheck < 60000) return;
+  lastMemoryCheck = now;
+  try {
+    const usage = process.memoryUsage();
+    const heapMB = Math.round(usage.heapUsed / 1024 / 1024);
+    if (heapMB > 300) {
+      warn(`High memory (${heapMB}MB), clearing caches`);
+      historyCache.clear();
+      seenHeadlines.clear();
+      models.clear();
+    }
+  } catch { /* process.memoryUsage unavailable */ }
+}
 
 // === News helpers ===
 const seenHeadlines = new Set<string>();
@@ -228,6 +247,7 @@ async function runMLCycle(): Promise<void> {
       if (!result) continue;
       const model: MLModel = { ...result.model, trainedAt: Date.now() };
       models.set(ticker, model);
+      if (models.size > MAX_MODELS) { const first = models.keys().next().value; if (first) models.delete(first); }
       trained++;
       const prediction = predictWithModel(model, history);
       if (!prediction) continue;
@@ -253,7 +273,7 @@ async function runMLCycle(): Promise<void> {
         } catch { /* supabase write failed */ }
       }
     } catch { /* ticker skipped */ }
-    await new Promise(r => setTimeout(r, 500));
+    await new Promise(r => setTimeout(r, 1000)); // throttle: 500ms -> 1000ms
   }
   markMLCycle(trained, preds);
   log(`ML cycle done: ${trained} models, ${preds} predictions`);
@@ -271,12 +291,18 @@ export function startBackgroundEngine(): void {
     }
   } catch { /* process not fully available */ }
 
+  // Throttled: quotes every 3s instead of 1s (reduces Render CPU ~67%)
   quoteTimer = setInterval(async () => {
     if (shuttingDown) return;
-    try { await fetchQuotesFromYahoo(); markQuote(); }
-    catch (e) { warn(`Quote fetch failed: ${e}`); }
-  }, 1000);
+    try {
+      const data = await fetchQuotesFromYahoo();
+      const body = JSON.stringify({ ...data, timestamp: Date.now() });
+      markQuote(body);
+    } catch (e) { warn(`Quote fetch failed: ${e}`); }
+    checkMemory();
+  }, 3000);
 
+  // Cold start: stagger intervals to avoid CPU spike
   const scheduleML = () => {
     if (shuttingDown) return;
     mlTimer = setTimeout(async () => {
@@ -284,28 +310,27 @@ export function startBackgroundEngine(): void {
       scheduleML();
     }, 5 * 60 * 1000);
   };
+  // First ML cycle delayed to 30s (was 10s) — let cold start settle
   mlTimer = setTimeout(async () => {
     try { await runMLCycle(); } catch (e) { warn(`Initial ML cycle error: ${e}`); }
     scheduleML();
-  }, 10000);
+  }, 30000);
 
-  // News cycle every 2 minutes (24/7)
+  // News cycle every 3 minutes (was 2) — less CPU, still fresh
   newsTimer = setInterval(async () => {
     if (shuttingDown) return;
     await runNewsCycle();
-  }, 120000);
-  // Run first news cycle after 5s
-  setTimeout(() => runNewsCycle(), 5000);
+  }, 180000);
+  setTimeout(() => runNewsCycle(), 15000); // first at 15s (was 5s)
 
-  // AI learning cycle every 15 minutes (24/7)
+  // AI learning cycle every 20 minutes (was 15) — less CPU
   aiTimer = setInterval(async () => {
     if (shuttingDown) return;
     await runAILearningCycle();
-  }, 900000);
-  // Run first AI learning after 120s
-  setTimeout(() => runAILearningCycle(), 120000);
+  }, 1200000);
+  setTimeout(() => runAILearningCycle(), 180000); // first at 3min (was 2min)
 
-  log('Engine started — quotes, news, AI learning running 24/7');
+  log('Engine started — throttled 3s quotes, staggered cold start');
 }
 
 function gracefulShutdown(): void {

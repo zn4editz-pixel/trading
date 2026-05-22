@@ -1,52 +1,44 @@
-import { fetchQuotesFromYahoo } from '@/lib/quoteFetcher';
+// SSE Manager — broadcasts engine's cached quote payload to connected clients.
+// Does NOT poll Yahoo Finance directly. Eliminates duplicate 1s fetch.
+// Relies entirely on backgroundEngine.ts which stores payload via markQuote().
+
+import { getEngineState } from './engineState';
 
 type SSEController = ReadableStreamDefaultController<Uint8Array>;
-type ClientEntry = { controller: SSEController };
-
-const clients = new Map<string, ClientEntry>();
+const clients = new Map<string, SSEController>();
 const encoder = new TextEncoder();
-let pollTimer: ReturnType<typeof setInterval> | null = null;
-let lastQuotes: string | null = null;
+let broadcastTimer: ReturnType<typeof setInterval> | null = null;
 
-async function pollQuotes(): Promise<void> {
-  try {
-    const data = await fetchQuotesFromYahoo();
-    const payload = `event: quote\ndata: ${JSON.stringify(data)}\n\n`;
-    lastQuotes = payload;
-    broadcast(payload);
-  } catch {
-    if (lastQuotes) broadcast(lastQuotes);
+function broadcast(): void {
+  const engine = getEngineState();
+  const payload = engine.quotesPayload;
+  if (!payload) return;
+  const msg = `event: quote\ndata: ${payload}\n\n`;
+  const encoded = encoder.encode(msg);
+  const deadIds: string[] = [];
+  for (const [id, controller] of clients) {
+    try { controller.enqueue(encoded); }
+    catch { deadIds.push(id); }
   }
-}
-
-function broadcast(payload: string): void {
-  const encoded = encoder.encode(payload);
-  for (const [id, entry] of clients) {
-    try {
-      entry.controller.enqueue(encoded);
-    } catch {
-      clients.delete(id);
-    }
-  }
-  if (clients.size === 0 && pollTimer) {
-    clearInterval(pollTimer);
-    pollTimer = null;
+  for (const id of deadIds) clients.delete(id);
+  if (clients.size === 0 && broadcastTimer) {
+    clearInterval(broadcastTimer);
+    broadcastTimer = null;
   }
 }
 
 export function addStreamClient(id: string, controller: SSEController): void {
-  clients.set(id, { controller });
+  clients.set(id, controller);
   if (clients.size === 1) {
-    pollTimer = setInterval(pollQuotes, 1000);
-    pollQuotes();
+    broadcastTimer = setInterval(broadcast, 5000); // 5s broadcast, no fetch
+    broadcast();
   }
 }
 
 export function removeStreamClient(id: string): void {
   clients.delete(id);
-  if (clients.size === 0 && pollTimer) {
-    clearInterval(pollTimer);
-    pollTimer = null;
-    lastQuotes = null;
+  if (clients.size === 0 && broadcastTimer) {
+    clearInterval(broadcastTimer);
+    broadcastTimer = null;
   }
 }
