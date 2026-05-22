@@ -37,7 +37,7 @@ function broadcast(payload: string): void {
 export function addStreamClient(id: string, controller: SSEController): void {
   clients.set(id, { controller });
   if (clients.size === 1) {
-    pollTimer = setInterval(pollQuotes, 3000);
+    pollTimer = setInterval(pollQuotes, 1000);
     pollQuotes();
   }
 }

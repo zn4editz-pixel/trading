@@ -1,5 +1,5 @@
 'use client';
-import React, { useState, useEffect, useMemo, Suspense, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, Suspense, useCallback, useRef } from 'react';
 import { useSearchParams, useRouter } from 'next/navigation';
 import dynamic from 'next/dynamic';
 import { useMarketData } from '@/lib/MarketDataContext';
@@ -32,6 +32,59 @@ const AITrustEngine = dynamic(() => import('@/components/AITrustEngine'), {
 });
 
 type NavView = 'overview' | 'chart' | 'stocks' | 'predictions' | 'trust' | 'prices';
+
+function SmoothTicker({ items }: { items: { ticker: string; price: number; change: number; changePct: number }[] }) {
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const posRef = useRef(0);
+  const rafRef = useRef(0);
+  const itemRefs = useRef<(HTMLDivElement | null)[]>([]);
+
+  // Imperative DOM update — no React re-render stutter for price changes
+  useEffect(() => {
+    const els = itemRefs.current;
+    for (let i = 0; i < items.length; i++) {
+      const el = els[i];
+      if (!el) continue;
+      const spans = el.querySelectorAll('span');
+      if (spans.length >= 3) {
+        spans[1].textContent = `$${items[i].price.toFixed(2)}`;
+        spans[2].textContent = `${items[i].change >= 0 ? '+' : ''}${items[i].changePct.toFixed(2)}%`;
+        spans[2].className = items[i].change >= 0 ? 'text-emerald-400' : 'text-red-400';
+      }
+    }
+  }, [items]);
+
+  // requestAnimationFrame scroll loop (independent of React renders)
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el || items.length === 0) return;
+    posRef.current = 0;
+    const step = () => {
+      posRef.current -= 0.6;
+      const half = el.scrollWidth / 2;
+      if (Math.abs(posRef.current) >= half) posRef.current = 0;
+      el.style.transform = `translateX(${posRef.current}px)`;
+      rafRef.current = requestAnimationFrame(step);
+    };
+    rafRef.current = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(rafRef.current);
+  }, [items.length]);
+
+  const doubled = useMemo(() => [...items, ...items], [items]);
+
+  return (
+    <div ref={scrollRef} className="flex whitespace-nowrap" style={{ willChange: 'transform' }}>
+      {doubled.map((item, i) => (
+        <div key={i} ref={el => { itemRefs.current[i] = el; }}
+          className="flex items-center gap-1 sm:gap-2 sm:gap-4 text-[7px] sm:text-[8px] font-mono shrink-0 px-2 sm:px-4">
+          <span className="font-bold text-white">{item.ticker}</span>
+          <span className="text-slate-300">$0.00</span>
+          <span className="">0.00%</span>
+        </div>
+      ))}
+    </div>
+  );
+}
 
 function WorkspaceView() {
   const searchParams = useSearchParams();
@@ -222,19 +275,11 @@ function WorkspaceView() {
           ))}
         </div>
 
-        {/* Real-time ticker */}
+        {/* Real-time ticker — smooth rAF scrolling, no CSS animation stutter */}
         <div className="relative overflow-hidden h-6 sm:h-7 bg-slate-900/80 border border-slate-800 rounded-xl flex items-center mb-3 sm:mb-4">
-          <div className="absolute left-0 top-0 bottom-0 z-10 bg-gradient-to-r from-slate-900 to-transparent w-6 sm:w-8" />
-          <div className="absolute right-0 top-0 bottom-0 z-10 bg-gradient-to-l from-slate-900 to-transparent w-6 sm:w-8" />
-          <div className="flex animate-marquee gap-4 sm:gap-8 whitespace-nowrap px-2 sm:px-4" style={{ animation: 'marquee 40s linear infinite' }}>
-            {tickerItems.map((item, i) => (
-              <div key={i} className="flex items-center gap-1 sm:gap-2 text-[7px] sm:text-[8px] font-mono shrink-0">
-                <span className="font-bold text-white">{item.ticker}</span>
-                <span className="text-slate-300">${item.price.toFixed(2)}</span>
-                <span className={item.change >= 0 ? 'text-emerald-400' : 'text-red-400'}>{item.change >= 0 ? '+' : ''}{item.changePct.toFixed(2)}%</span>
-              </div>
-            ))}
-          </div>
+          <div className="absolute left-0 top-0 bottom-0 z-10 bg-gradient-to-r from-slate-900 to-transparent w-6 sm:w-8 pointer-events-none" />
+          <div className="absolute right-0 top-0 bottom-0 z-10 bg-gradient-to-l from-slate-900 to-transparent w-6 sm:w-8 pointer-events-none" />
+          <SmoothTicker items={tickerItems} />
         </div>
 
         {/* Title bar */}

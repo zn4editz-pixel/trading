@@ -110,11 +110,11 @@ export default function LiveMarketPrices() {
                   {ticker}
                 </div>
                 <div className="col-span-2 hidden sm:block text-slate-400 truncate text-[7px] sm:text-[9px]" title={s.name}>{s.name}</div>
-                <div className="col-span-1 text-right font-bold text-white text-[9px] sm:text-[11px]">{currency}{s.price.toFixed(2)}</div>
-                <div className={`col-span-1 text-right font-bold ${s.change >= 0 ? 'text-emerald-400' : 'text-red-400'}`}>
+                <div className="col-span-1 text-right font-bold text-white text-[9px] sm:text-[11px] price-value">{currency}{s.price.toFixed(2)}</div>
+                <div className={`col-span-1 text-right font-bold price-change ${s.change >= 0 ? 'text-emerald-400' : 'text-red-400'}`}>
                   {s.change >= 0 ? '+' : ''}{s.change.toFixed(2)}
                 </div>
-                <div className={`col-span-1 text-right font-bold ${s.changePercent >= 0 ? 'text-emerald-400' : 'text-red-400'}`}>
+                <div className={`col-span-1 text-right font-bold price-change ${s.changePercent >= 0 ? 'text-emerald-400' : 'text-red-400'}`}>
                   {s.changePercent >= 0 ? '+' : ''}{s.changePercent.toFixed(2)}%
                 </div>
                 <div className="col-span-1 text-right text-slate-500 hidden lg:block">{currency}{s.bid.toFixed(2)}</div>

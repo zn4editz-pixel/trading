@@ -42,11 +42,11 @@ export default function StockMarketList() {
       }`}>
         <div className="col-span-1 font-bold text-white text-[9px] sm:text-[10px]">{ticker}</div>
         <div className="col-span-2 text-slate-400 truncate text-[7px] sm:text-[10px]" title={s.name}>{s.name}</div>
-        <div className="col-span-1 text-right font-bold text-white text-[9px] sm:text-[10px]">{currency}{s.price.toFixed(2)}</div>
-        <div className={`col-span-1 text-right font-bold ${s.change >= 0 ? 'text-emerald-400' : 'text-red-400'} text-[9px] sm:text-[10px]`}>
+        <div className="col-span-1 text-right font-bold text-white text-[9px] sm:text-[10px] price-value">{currency}{s.price.toFixed(2)}</div>
+        <div className={`col-span-1 text-right font-bold price-change ${s.change >= 0 ? 'text-emerald-400' : 'text-red-400'} text-[9px] sm:text-[10px]`}>
           {s.change >= 0 ? '+' : ''}{s.change.toFixed(2)}
         </div>
-        <div className={`col-span-1 text-right font-bold ${s.changePercent >= 0 ? 'text-emerald-400' : 'text-red-400'} text-[9px] sm:text-[10px]`}>
+        <div className={`col-span-1 text-right font-bold price-change ${s.changePercent >= 0 ? 'text-emerald-400' : 'text-red-400'} text-[9px] sm:text-[10px]`}>
           {s.changePercent >= 0 ? '+' : ''}{s.changePercent.toFixed(2)}%
         </div>
         <div className="col-span-1 text-right text-slate-500 text-[7px] sm:text-[10px] hidden sm:block">{currency}{(s.low || s.price).toFixed(0)}/{currency}{(s.high || s.price).toFixed(0)}</div>

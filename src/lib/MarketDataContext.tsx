@@ -168,10 +168,10 @@ export function MarketDataProvider({ children }: { children: React.ReactNode }) 
       clearInterval(timer);
       timer = setInterval(() => fetchQuotes(), ms);
     };
-    startPoll(3000);
+    startPoll(1000);
     fetchQuotes();
 
-    const onVisChange = () => { startPoll(document.hidden ? 5000 : 3000); };
+    const onVisChange = () => { startPoll(document.hidden ? 2000 : 1000); };
     document.addEventListener('visibilitychange', onVisChange);
 
     return () => {
@@ -230,7 +230,7 @@ export function MarketDataProvider({ children }: { children: React.ReactNode }) 
           }
           return next;
         });
-      }, 3000);
+      }, 1000);
     }
 
     if (isLive) {

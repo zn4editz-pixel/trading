@@ -3,7 +3,7 @@ import { fetchQuotesFromYahoo } from '@/lib/quoteFetcher';
 const cache: { data: Response | null; timestamp: number; promise: Promise<Response> | null } = {
   data: null, timestamp: 0, promise: null,
 };
-const CACHE_TTL = 5_000;
+const CACHE_TTL = 2_000;
 
 export async function GET() {
   const now = Date.now();
