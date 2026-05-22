@@ -88,7 +88,14 @@ const SmoothTicker = React.memo(function SmoothTicker({ items }: { items: { tick
       ))}
     </div>
   );
-}, (prev, next) => prev.items.length === next.items.length);
+}, (prev, next) => {
+  if (prev.items.length !== next.items.length) return false;
+  for (let i = 0; i < prev.items.length; i++) {
+    const a = prev.items[i], b = next.items[i];
+    if (a.price !== b.price || a.change !== b.change || a.changePct !== b.changePct) return false;
+  }
+  return true;
+});
 
 function WorkspaceView() {
   const searchParams = useSearchParams();
