@@ -253,7 +253,7 @@ async function runMLCycle(): Promise<void> {
             reasoning: [],
           }, { onConflict: 'id' });
           activeFetches.add(histPromise);
-          await histPromise.catch(() => {});
+          try { await histPromise; } catch { /* prediction_history optional path */ }
           activeFetches.delete(histPromise);
         } catch (e) { markError(`ml-supabase: ${ticker} ${e}`); }
       }
