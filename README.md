@@ -2,12 +2,15 @@
 
 Real-time market dashboard with Yahoo Finance quotes, SSE streaming, AI technical analysis, news feed, and optional Groq/OpenAI LLM explanations.
 
-## Trading guide (PDF)
+## Trading guide (PDF) — z4fwan™ Master Edition
 
-How to use predictions before you invest — with diagrams and position-size formulas:
+Professional dark-themed guide with **site-accurate UI mockups**, daily profit plan, long-term strategy, pattern decoding, and AI evolution roadmap. **z4fwan™** on every page.
 
-- **PDF:** [docs/QUANTUM_ALPHA_TRADING_GUIDE.pdf](docs/QUANTUM_ALPHA_TRADING_GUIDE.pdf)
-- **HTML (printable):** [docs/QUANTUM_ALPHA_TRADING_GUIDE.html](docs/QUANTUM_ALPHA_TRADING_GUIDE.html)
+- **PDF (recommended):** [docs/Z4FWAN_QUANTUM_ALPHA_MASTER_GUIDE.pdf](docs/Z4FWAN_QUANTUM_ALPHA_MASTER_GUIDE.pdf)
+- **HTML source:** [docs/Z4FWAN_QUANTUM_ALPHA_MASTER_GUIDE.html](docs/Z4FWAN_QUANTUM_ALPHA_MASTER_GUIDE.html)
+- **Regenerate PDF:** `npm install -D puppeteer && node scripts/generate-guide-pdf.mjs` (or Chrome → Print → Save as PDF with background graphics)
+
+Legacy shorter guide: [docs/QUANTUM_ALPHA_TRADING_GUIDE.pdf](docs/QUANTUM_ALPHA_TRADING_GUIDE.pdf)
 
 ## Quick start (local)
 
