@@ -50,6 +50,23 @@ Healthy engine shows `engine.running: true` and `lastQuoteAge` under a few secon
 - **AI** — client-side TA + ML; optional LLM via `/api/llm` when `LLM_API_KEY` is set.
 - **Elite macro sources** (`src/lib/eliteOfficialFeeds.ts`) — free only: official RSS (Fed, UN, ECB, Pentagon) plus Google News per `@FederalReserve`-style handle. **No paid X/Twitter API**; third-party Twitter RSS (OpenRSS, xcancel, RSS.app) is not used because they require whitelist or paid plans.
 
+## 24/7 autonomous AI (no browser required)
+
+On **Render** (or any long-running Node host), the background engine runs continuously:
+
+| Cycle | Interval | What it does |
+|-------|----------|----------------|
+| Quotes | 1s (3s on Render) | Yahoo live prices |
+| News + LLM | 60s | RSS, elite official feeds, macro detection |
+| Autonomous learning | 5 min | Resolve predictions, store experience, evolve weights |
+| Full AI learning | 10 min | Adaptive weights + knowledge snapshots |
+
+Experience accumulates in Supabase (`experience_history`, `strategy_performance`, `ai_knowledge_snapshots`) so accuracy improves over time without opening the dashboard.
+
+Check status: `GET /api/health` and `GET /api/intelligence` → `autonomous24x7`.
+
+**Required for persistence:** `SUPABASE_SERVICE_KEY` + run `supabase/migrations/001_experience_schema.sql` in Supabase SQL editor.
+
 ## Production build
 
 ```bash

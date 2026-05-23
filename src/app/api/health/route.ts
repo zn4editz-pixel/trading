@@ -57,6 +57,13 @@ export async function GET() {
         bestName: engine.strategyBestName,
         lastExploreAge: engine.lastStrategyExplore ? `${Math.round((now - engine.lastStrategyExplore) / 60000)}min ago` : 'never',
       },
+      autonomous24x7: {
+        browserRequired: false,
+        newsEverySec: 60,
+        learningEverySec: 300,
+        fullAiEverySec: 600,
+        lastResult: engine.aiLearningResult || null,
+      },
     },
   });
 }

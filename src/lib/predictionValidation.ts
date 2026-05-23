@@ -1,4 +1,4 @@
-import { getSupabase } from './supabase';
+import { getSupabase, getServiceClient } from './supabase';
 import { logInfo, logError } from './errorTracker';
 import type { StoredPrediction } from './predictionStore';
 
@@ -379,7 +379,7 @@ export async function logEngineHealth(
   memoryMb?: number,
   uptimeSeconds?: number,
 ): Promise<void> {
-  const supabase = getSupabase();
+  const supabase = getServiceClient() || getSupabase();
   if (!supabase) return;
   try {
     await (supabase as any).from('engine_health_log').insert({

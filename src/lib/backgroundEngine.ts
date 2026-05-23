@@ -8,6 +8,7 @@ import YahooFinance from 'yahoo-finance2';
 import { markEngineRunning, markQuote, markMLCycle, markHistoryCount, markNewsCycle, markAILearning, markMacroShock, markMemoryMB, markError, markSSEClients, markActiveFetches, markSelfAwareness, markLLMConfigured, markLLMAnalysis, markStrategyExplore } from './engineState';
 import { fetchClassifiedNews } from './newsFetcher';
 import { processNewsPipeline } from './llmNewsPipeline';
+import { runAutonomousLearningCycle, hydrateServerKnowledgeFromCloud } from './serverAutonomousLearning';
 
 const ENGINE_VERSION = '2.0.0-render';
 
@@ -31,6 +32,7 @@ let quoteTimer: ReturnType<typeof setInterval> | null = null;
 let mlTimer: ReturnType<typeof setTimeout> | null = null;
 let newsTimer: ReturnType<typeof setInterval> | null = null;
 let aiTimer: ReturnType<typeof setInterval> | null = null;
+let autonomousTimer: ReturnType<typeof setInterval> | null = null;
 const activeFetches = new Set<Promise<unknown>>();
 
 let started = false;
@@ -137,9 +139,11 @@ async function runNewsCycle(): Promise<void> {
 async function runAILearningCycle(): Promise<void> {
   if (shuttingDown) return;
   try {
+    const autonomous = await runAutonomousLearningCycle();
     const result = await runAdaptiveLearning();
-    markAILearning(`adjusted ${result.adjusted} weights, ${result.newWeights.totalSamples} samples`);
-    log(`AI learning cycle done: ${result.adjusted} weights adjusted`);
+    const msg = `resolved ${autonomous.resolved}, +${autonomous.experienceAdded} exp, acc ${autonomous.overallAccuracy.toFixed(1)}%, weights +${result.adjusted}/${autonomous.weightsAdjusted}`;
+    markAILearning(msg);
+    log(`Autonomous AI cycle: ${msg}`);
   } catch (e) {
     warn(`AI learning cycle error: ${e}`);
     markAILearning(`error: ${e}`);
@@ -220,22 +224,37 @@ async function runMLCycle(): Promise<void> {
         try {
           const lastPrice = history[history.length - 1].close;
           const id = `${ticker}_${model.trainedAt}`;
-          const dbPromise = (supabase as any).from('predictions').upsert({
+          const targetPct = prediction.direction === 'BULLISH' ? 1.02 : prediction.direction === 'BEARISH' ? 0.98 : 1;
+          const stopPct = prediction.direction === 'BULLISH' ? 0.99 : prediction.direction === 'BEARISH' ? 1.01 : 1;
+          const row = {
             id, ticker, name: getTickerName(ticker), source: 'AI_QUANT',
             created_at: model.trainedAt, prediction_type: 'DAILY',
             direction: prediction.direction,
             bullish_prob: prediction.direction === 'BULLISH' ? prediction.probability : 100 - prediction.probability,
             bearish_prob: prediction.direction === 'BEARISH' ? prediction.probability : 100 - prediction.probability,
             confidence: prediction.confidence,
-            entry_price: lastPrice, target_price: 0,
-            model_accuracy: prediction.modelAccuracy,
-            model_samples: prediction.modelSamples,
-          });
+            entry_price: lastPrice,
+            target_price: lastPrice * targetPct,
+            stop_loss: lastPrice * stopPct,
+            resolved: false,
+            regime: 'UNKNOWN',
+          };
+          const dbPromise = (supabase as any).from('predictions').upsert(row);
           activeFetches.add(dbPromise);
           markActiveFetches(activeFetches.size);
           await dbPromise;
           activeFetches.delete(dbPromise);
           markActiveFetches(activeFetches.size);
+          const histPromise = (supabase as any).from('prediction_history').upsert({
+            ...row,
+            trust_score: 50,
+            uncertainty_score: Math.max(0, 100 - prediction.confidence),
+            expected_volatility: 1,
+            reasoning: [],
+          }, { onConflict: 'id' });
+          activeFetches.add(histPromise);
+          await histPromise.catch(() => {});
+          activeFetches.delete(histPromise);
         } catch (e) { markError(`ml-supabase: ${ticker} ${e}`); }
       }
     } catch (e) { markError(`ml-ticker: ${ticker} ${e}`); }
@@ -279,21 +298,30 @@ export function startBackgroundEngine(): void {
     scheduleML();
   }, 15000);
 
-  // News + LLM analysis every 90s
+  // News + LLM + elite feeds every 60s (24/7, no browser)
   newsTimer = setInterval(async () => {
     if (shuttingDown) return;
     await runNewsCycle();
-  }, 90000);
-  setTimeout(() => runNewsCycle(), 10000);
+  }, 60000);
+  setTimeout(() => runNewsCycle(), 8000);
 
-  // AI learning cycle every 20 minutes (was 15) — less CPU
+  // Autonomous validate + experience + weights every 5 min
+  autonomousTimer = setInterval(async () => {
+    if (shuttingDown) return;
+    try {
+      await runAutonomousLearningCycle();
+    } catch (e) { warn(`Autonomous cycle error: ${e}`); }
+  }, 300000);
+  setTimeout(() => { void hydrateServerKnowledgeFromCloud(); void runAutonomousLearningCycle(); }, 45000);
+
+  // Full AI learning (weights + adaptive) every 10 min
   aiTimer = setInterval(async () => {
     if (shuttingDown) return;
     await runAILearningCycle();
-  }, 1200000);
-  setTimeout(() => runAILearningCycle(), 180000); // first at 3min (was 2min)
+  }, 600000);
+  setTimeout(() => runAILearningCycle(), 120000);
 
-  log(`Engine v${ENGINE_VERSION} started — ${QUOTE_INTERVAL_MS}ms quotes, batched ML (${ML_BATCH_SIZE}/cycle), 3min news, 20min AI`);
+  log(`Engine v${ENGINE_VERSION} started — ${QUOTE_INTERVAL_MS}ms quotes, ML (${ML_BATCH_SIZE}/cycle), 60s news, 5min autonomous, 10min AI`);
   log(`Render platform: ${process.env.RENDER ? 'yes' : 'no'}`);
 }
 
@@ -305,6 +333,7 @@ function gracefulShutdown(signal?: string): void {
   if (mlTimer) { clearTimeout(mlTimer); mlTimer = null; }
   if (newsTimer) { clearInterval(newsTimer); newsTimer = null; }
   if (aiTimer) { clearInterval(aiTimer); aiTimer = null; }
+  if (autonomousTimer) { clearInterval(autonomousTimer); autonomousTimer = null; }
   markEngineRunning(); // keep state accessible but indicate stopped
   const fetches = activeFetches.size;
   if (fetches > 0) {

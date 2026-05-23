@@ -91,6 +91,7 @@ export function MarketDataProvider({ children }: { children: React.ReactNode }) 
   const historyFetched = useRef(false);
   const reconnectAttempts = useRef(0);
   const prevPrices = useRef<Record<string, number>>({});
+  const lastReal = useRef<Record<string, { price: number; prevClose: number }>>({});
 
   useEffect(() => {
     if (historyFetched.current) return;
@@ -137,29 +138,35 @@ export function MarketDataProvider({ children }: { children: React.ReactNode }) 
 
     for (const [yahooSym, info] of Object.entries(data.stocks || {})) {
       const ticker = tickerFromYahoo(yahooSym);
-      if (!info || typeof info.price !== 'number' || info.price <= 0) continue;
+      if (!info || typeof info.price !== 'number') continue;
+
+      const priorGood = lastReal.current[ticker]?.price || 0;
+      const prevClose = info.prevClose || priorGood || 0;
+      const effectivePrice = info.price > 0 ? info.price : (prevClose > 0 ? prevClose : 0);
+      if (effectivePrice <= 0) continue;
 
       const prev = prevPrices.current[ticker];
-      if (prev !== undefined && prev !== info.price) changes++;
+      if (prev !== undefined && prev !== effectivePrice) changes++;
 
-      const apiHigh = info.high || info.price;
-      const apiLow = info.low || info.price;
+      const apiHigh = info.high || effectivePrice;
+      const apiLow = info.low || effectivePrice;
       newStocks[ticker] = {
-        price: info.price, change: info.change || 0, changePercent: info.changePercent || 0,
-        high: Math.max(sessionHL.current[ticker]?.high || 0, apiHigh, info.price),
-        low: sessionHL.current[ticker]?.low ? Math.min(sessionHL.current[ticker].low, apiLow, info.price) : Math.min(apiLow, info.price),
-        open: info.open || info.price, prevClose: info.prevClose || info.price,
-        volume: info.volume || 0, bid: info.bid || info.price, ask: info.ask || info.price,
+        price: effectivePrice, change: info.change || 0, changePercent: info.changePercent || 0,
+        high: Math.max(sessionHL.current[ticker]?.high || 0, apiHigh, effectivePrice),
+        low: sessionHL.current[ticker]?.low ? Math.min(sessionHL.current[ticker].low, apiLow, effectivePrice) : Math.min(apiLow, effectivePrice),
+        open: info.open || effectivePrice, prevClose: prevClose,
+        volume: info.volume || 0, bid: info.bid || effectivePrice, ask: info.ask || effectivePrice,
         marketCap: info.marketCap, pe: info.pe, dividendYield: info.dividendYield,
         name: info.name || ticker, timestamp: serverTs, priceSource: info.priceSource,
       };
-      prevPrices.current[ticker] = info.price;
+      prevPrices.current[ticker] = effectivePrice;
+      if (effectivePrice > 0) lastReal.current[ticker] = { price: effectivePrice, prevClose };
 
       if (!sessionHL.current[ticker] || sessionHL.current[ticker].day !== today) {
         sessionHL.current[ticker] = { high: newStocks[ticker].high, low: newStocks[ticker].low, open: newStocks[ticker].open, day: today };
       } else {
-        sessionHL.current[ticker].high = Math.max(sessionHL.current[ticker].high, newStocks[ticker].high, info.price);
-        sessionHL.current[ticker].low = Math.min(sessionHL.current[ticker].low, newStocks[ticker].low, info.price);
+        sessionHL.current[ticker].high = Math.max(sessionHL.current[ticker].high, newStocks[ticker].high, effectivePrice);
+        sessionHL.current[ticker].low = Math.min(sessionHL.current[ticker].low, newStocks[ticker].low, effectivePrice);
       }
     }
 
@@ -177,6 +184,21 @@ export function MarketDataProvider({ children }: { children: React.ReactNode }) 
         priceSource: info.priceSource,
       };
       prevPrices.current[key] = info.price;
+      if (info.price > 0) lastReal.current[key] = { price: info.price, prevClose: info.prevClose || info.price };
+    }
+
+    // If the API returned zero for ALL stocks (geo-restricted), rebuild from lastReal
+    if (Object.keys(newStocks).length === 0 && Object.keys(lastReal.current).length > 0) {
+      for (const [ticker, real] of Object.entries(lastReal.current)) {
+        if (ticker.startsWith('^')) continue;
+        if (newStocks[ticker]) continue;
+        newStocks[ticker] = {
+          price: real.price, change: 0, changePercent: 0,
+          high: real.price, low: real.price, open: real.price, prevClose: real.prevClose,
+          volume: 0, bid: real.price, ask: real.price,
+          name: ticker, timestamp: serverTs, priceSource: 'lastReal',
+        };
+      }
     }
 
     if (Object.keys(newStocks).length > 0) setStocks(newStocks);

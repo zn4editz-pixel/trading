@@ -2,6 +2,7 @@ import { getEngineState } from '@/lib/engineState';
 import { ensureBackgroundEngine } from '@/lib/ensureEngine';
 import { isLLMConfigured, getLLMCacheStats } from '@/lib/llmIntegration';
 import { eliteHandlesCovered, eliteHandlesMissing, ELITE_OFFICIAL_FEEDS } from '@/lib/eliteOfficialFeeds';
+import { getServerKnowledgeWeights } from '@/lib/serverAutonomousLearning';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
@@ -41,6 +42,16 @@ export async function GET() {
       handlesCovered: eliteHandlesCovered(),
       handlesMissing: eliteHandlesMissing(),
       engineEliteNews: engine.newsItems.filter(n => n.isElite).length,
+    },
+    autonomous24x7: {
+      active: engine.running,
+      browserRequired: false,
+      newsIntervalSec: 60,
+      autonomousIntervalSec: 300,
+      aiLearningIntervalSec: 600,
+      lastLearning: engine.lastAILearning ? `${Math.round((now - engine.lastAILearning) / 1000)}s ago` : 'pending',
+      lastLearningResult: engine.aiLearningResult || null,
+      serverWeightSamples: getServerKnowledgeWeights().totalSamples,
     },
     selfAwareness: engine.selfAwareness,
     strategy: {

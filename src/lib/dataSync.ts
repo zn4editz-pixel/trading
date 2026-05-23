@@ -4,7 +4,7 @@ import { getSupabase } from './supabase';
 export type StorageBackend = 'localStorage' | 'supabase';
 
 function detectBackend(): StorageBackend {
-  if (typeof window === 'undefined') return 'localStorage';
+  if (typeof window === 'undefined') return 'supabase';
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const key = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
   if (url && url.startsWith('http') && key && key.length > 20) {
@@ -27,6 +27,24 @@ export interface StorageAdapter {
   remove(key: string): void;
   clear(): void;
 }
+
+const serverMemoryStore = new Map<string, string>();
+
+const serverMemoryAdapter: StorageAdapter = {
+  get<T>(key: string): T | null {
+    try {
+      const raw = serverMemoryStore.get(key);
+      if (raw === undefined) return null;
+      return JSON.parse(raw) as T;
+    } catch { return null; }
+  },
+  set<T>(key: string, value: T): void {
+    try { serverMemoryStore.set(key, JSON.stringify(value)); }
+    catch (e) { logError('Storage', `Failed to save ${key}`, e); }
+  },
+  remove(key: string): void { serverMemoryStore.delete(key); },
+  clear(): void { serverMemoryStore.clear(); },
+};
 
 const localStorageAdapter: StorageAdapter = {
   get<T>(key: string): T | null {
@@ -58,6 +76,7 @@ const supabaseAdapter: StorageAdapter = {
 };
 
 function getAdapter(): StorageAdapter {
+  if (typeof window === 'undefined') return serverMemoryAdapter;
   if (backend === 'supabase') return supabaseAdapter;
   return localStorageAdapter;
 }

@@ -90,15 +90,16 @@ function mapQuote(q: Record<string, unknown>): QuoteEntry | null {
   const sym = String(q.symbol || '');
   if (!sym) return null;
   const { price, source, state, change, changePercent } = resolvePrice(q);
-  if (price <= 0) return null;
+  const prevClose = q.regularMarketPreviousClose != null ? Number(q.regularMarketPreviousClose) : null;
+  const effectivePrice = price > 0 ? price : (prevClose && prevClose > 0 ? prevClose : 0);
   return {
-    price,
-    change,
-    changePercent,
+    price: effectivePrice,
+    change: price > 0 ? change : null,
+    changePercent: price > 0 ? changePercent : null,
     high: q.regularMarketDayHigh != null ? Number(q.regularMarketDayHigh) : null,
     low: q.regularMarketDayLow != null ? Number(q.regularMarketDayLow) : null,
     open: q.regularMarketOpen != null ? Number(q.regularMarketOpen) : null,
-    prevClose: q.regularMarketPreviousClose != null ? Number(q.regularMarketPreviousClose) : null,
+    prevClose,
     volume: q.regularMarketVolume != null ? Number(q.regularMarketVolume) : null,
     bid: q.bid != null ? Number(q.bid) : null,
     ask: q.ask != null ? Number(q.ask) : null,
@@ -107,7 +108,7 @@ function mapQuote(q: Record<string, unknown>): QuoteEntry | null {
     dividendYield: q.dividendYield != null ? Number(q.dividendYield) : null,
     name: String(q.longName || q.shortName || sym),
     timestamp: Date.now(),
-    priceSource: source,
+    priceSource: price > 0 ? source : 'prevClose',
     marketState: state,
   };
 }
@@ -199,6 +200,7 @@ async function ensureFullSnapshot(): Promise<void> {
 }
 
 export async function fetchQuotesFromYahoo(): Promise<QuotesResult> {
+  const now = Date.now();
   const market = getMarketSummary();
 
   await ensureFullSnapshot();
@@ -213,10 +215,37 @@ export async function fetchQuotesFromYahoo(): Promise<QuotesResult> {
   // Always refresh 1m last trade — catches extended hours & latest Yahoo print when "closed"
   await refreshIntradayBatch();
 
-  const now = Date.now();
+  // Guarantee every expected ticker has an entry (even if Yahoo skipped it server-side)
+  const allStocks: Record<string, QuoteEntry> = { ...cache.stocks };
+  for (const sym of STOCK_SYMBOLS) {
+    if (!allStocks[sym]) {
+      allStocks[sym] = {
+        price: 0, change: null, changePercent: null,
+        high: null, low: null, open: null, prevClose: null,
+        volume: null, bid: null, ask: null,
+        marketCap: null, pe: null, dividendYield: null,
+        name: sym.replace('.NS', ''), timestamp: now,
+        priceSource: 'none', marketState: 'UNKNOWN',
+      };
+    }
+  }
+  const allIndices: Record<string, QuoteEntry> = { ...cache.indices };
+  for (const sym of INDEX_SYMBOLS) {
+    if (!allIndices[sym]) {
+      allIndices[sym] = {
+        price: 0, change: null, changePercent: null,
+        high: null, low: null, open: null, prevClose: null,
+        volume: null, bid: null, ask: null,
+        marketCap: null, pe: null, dividendYield: null,
+        name: sym, timestamp: now,
+        priceSource: 'none', marketState: 'UNKNOWN',
+      };
+    }
+  }
+
   return {
-    stocks: { ...cache.stocks },
-    indices: { ...cache.indices },
+    stocks: allStocks,
+    indices: allIndices,
     timestamp: now,
     serverTime: now,
     market,
