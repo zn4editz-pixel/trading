@@ -10,6 +10,7 @@ import { getAdaptiveConfidence, buildAISnapshot } from '@/lib/ai';
 import { isEliteSource } from '@/lib/eliteSources';
 import { matchGeopoliticalEvent, getMacroShockSeverity, getVetoedTickers, getSafeHavenTickers, getAffectedTickers } from '@/lib/geoPoliticalMap';
 import { fireMacroShock, clearMacroShock, isMacroShockActive, getForcedRegime, getCurrentShock } from '@/lib/macroInterruptHandler';
+import { applyServerMacroShock } from '@/lib/macroSync';
 import MacroShockBanner from './MacroShockBanner';
 
 interface NewsItem { id: string; timestamp: string; source: string; region: string; headline: string; sentiment: string; impactScore: number; }
@@ -643,12 +644,33 @@ export default function AIAnalyticsHub({ marketMode }: { marketMode: 'INDIAN' | 
       newsFetchingRef.current = true;
       setNewsError(false);
       try {
-        const res = await fetch('/api/news');
+        const res = await fetch(`/api/news?_=${Date.now()}`, { cache: 'no-store' });
         if (!active) return;
         if (res.ok) {
           const data = await res.json();
           if (data.news && data.news.length > 0) {
-            addNewsEvents(data.news);
+            addNewsEvents(data.news.map((n: {
+              id: string; timestamp: number; source: string; region: string;
+              headline: string; summary: string; sentiment: string; impactScore: number;
+              tickers: string[]; url?: string; isElite?: boolean; macroEventId?: string;
+              llmAnalyzed?: boolean; llmReasoning?: string; llmUrgency?: number;
+            }) => ({
+              id: n.id,
+              timestamp: n.timestamp,
+              source: n.source,
+              region: n.region as 'INDIAN' | 'INTERNATIONAL',
+              headline: n.headline,
+              summary: n.llmReasoning || n.summary || n.headline,
+              sentiment: n.sentiment as 'BULLISH' | 'BEARISH' | 'NEUTRAL',
+              impactScore: n.impactScore,
+              tickers: n.tickers || [],
+              url: n.url,
+              isElite: n.isElite,
+              macroEventId: n.macroEventId,
+              llmAnalyzed: n.llmAnalyzed,
+              llmReasoning: n.llmReasoning,
+              llmUrgency: n.llmUrgency,
+            })));
             const stored = getNewsFeed(30).map(n => ({
               ...n,
               timestamp: new Date(n.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
@@ -658,7 +680,9 @@ export default function AIAnalyticsHub({ marketMode }: { marketMode: 'INDIAN' | 
               newsFeedRef.current = stored;
             }
           }
-          // Macro shock detection: scan elite source news for geopolitical events
+          if (data.macro) {
+            applyServerMacroShock({ active: !!data.macro.active, detail: data.macro.detail, info: data.macro.info });
+          }
           if (data.news && Array.isArray(data.news)) {
             for (const item of data.news) {
               if (!isEliteSource(item.source || '')) continue;
@@ -666,7 +690,7 @@ export default function AIAnalyticsHub({ marketMode }: { marketMode: 'INDIAN' | 
               if (impacts.length > 0) {
                 const regime = getMacroShockSeverity(impacts);
                 fireMacroShock(item.source, item.headline, impacts, regime);
-                break; // one shock at a time
+                break;
               }
             }
           }
@@ -679,7 +703,7 @@ export default function AIAnalyticsHub({ marketMode }: { marketMode: 'INDIAN' | 
       if (active) newsFetchingRef.current = false;
     };
     doFetch();
-    const timer = setInterval(doFetch, 10000);
+    const timer = setInterval(doFetch, 15000);
     return () => { active = false; clearInterval(timer); };
   }, []);
 
@@ -749,7 +773,7 @@ export default function AIAnalyticsHub({ marketMode }: { marketMode: 'INDIAN' | 
             </span>
             <span className={`flex items-center gap-1.5 text-[9px] font-mono px-2 py-0.5 border rounded-full ${connectionStatus === 'disconnected' ? 'text-red-400 bg-red-950/30 border-red-900/50' : 'text-emerald-400 bg-emerald-950/30 border-emerald-900/50'}`}>
               <span className={`h-1.5 w-1.5 rounded-full ${connectionStatus === 'disconnected' ? 'bg-red-500' : 'bg-emerald-500 animate-pulse'}`} />
-              {connectionStatus === 'disconnected' ? 'OFFLINE' : 'LIVE'}{connectionStatus === 'drifting' ? ' ~' : ''}
+              {connectionStatus === 'disconnected' ? 'OFFLINE' : 'LIVE'}
             </span>
           </div>
           <div className="space-y-2 max-h-[420px] overflow-y-auto pr-1 custom-scrollbar">

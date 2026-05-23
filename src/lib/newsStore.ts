@@ -13,6 +13,10 @@ export interface NewsEvent {
   url?: string;
   isElite?: boolean;
   macroEventId?: string;
+  llmAnalyzed?: boolean;
+  llmReasoning?: string;
+  llmUrgency?: number;
+  llmImpactLevel?: string;
 }
 
 const STORAGE_KEY = 'news-store';

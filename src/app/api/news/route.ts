@@ -1,24 +1,65 @@
-import { getEngineState } from '@/lib/engineState';
+import { getEngineState, markNewsCycle, markMacroShock, type ClassifiedNewsItem } from '@/lib/engineState';
+import { fetchClassifiedNews } from '@/lib/newsFetcher';
+import { processNewsPipeline } from '@/lib/llmNewsPipeline';
+import { ensureBackgroundEngine } from '@/lib/ensureEngine';
+import { isLLMConfigured } from '@/lib/llmIntegration';
 
 export const dynamic = 'force-dynamic';
-export const maxDuration = 30;
+export const maxDuration = 60;
+export const runtime = 'nodejs';
+
+const STALE_NEWS_MS = 90_000;
+let inflightNews: Promise<ClassifiedNewsItem[]> | null = null;
+
+function newsResponse(engine: ReturnType<typeof getEngineState>, news: ClassifiedNewsItem[], cached: boolean, generated: boolean) {
+  const age = engine.lastNewsCycle ? Date.now() - engine.lastNewsCycle : 0;
+  return Response.json({
+    news,
+    generated,
+    count: news.length,
+    cached,
+    age: age > 0 ? `${Math.round(age / 1000)}s` : '0s',
+    llmConfigured: isLLMConfigured(),
+    llmEnhancedCount: news.filter(n => n.llmAnalyzed).length,
+    macro: {
+      active: engine.macroShockActive,
+      info: engine.macroShockInfo || null,
+      detail: engine.macroShockDetail,
+    },
+  });
+}
 
 export async function GET() {
+  ensureBackgroundEngine();
   const engine = getEngineState();
+  const age = engine.lastNewsCycle ? Date.now() - engine.lastNewsCycle : Infinity;
 
-  // If engine is running, return cached news from the 24/7 background engine
-  if (engine.running && engine.newsItems.length > 0) {
-    const age = Date.now() - engine.lastNewsCycle;
-    return Response.json({
-      news: engine.newsItems,
-      generated: false,
-      count: engine.newsItems.length,
-      cached: true,
-      age: `${Math.round(age / 1000)}s`,
-      macroShock: engine.macroShockActive ? engine.macroShockInfo : null,
-    });
+  if (engine.newsItems.length > 0 && age < STALE_NEWS_MS) {
+    return newsResponse(engine, engine.newsItems, true, false);
   }
 
-  // Fallback: return empty — engine will populate soon
-  return Response.json({ news: [], generated: false, count: 0, cached: false });
+  try {
+    if (!inflightNews) {
+      inflightNews = (async () => {
+        const raw = await fetchClassifiedNews();
+        const { items, macro, llmEnhanced } = await processNewsPipeline(raw);
+        if (macro) markMacroShock(true, `${macro.source}: ${macro.headline.slice(0, 120)}`, macro);
+        else markMacroShock(false, '', null);
+        if (items.length > 0) markNewsCycle(items);
+        console.log(`[News API] pipeline: ${items.length} items, LLM ${llmEnhanced}`);
+        return items;
+      })().finally(() => { inflightNews = null; });
+    }
+    const fresh = await inflightNews;
+    const updated = getEngineState();
+    if (fresh.length > 0) return newsResponse(updated, fresh, false, true);
+  } catch (e) {
+    console.warn('[News API]', e);
+  }
+
+  if (engine.newsItems.length > 0) {
+    return newsResponse(engine, engine.newsItems, true, false);
+  }
+
+  return Response.json({ news: [], generated: false, count: 0, cached: false, llmConfigured: isLLMConfigured(), macro: { active: false, info: null, detail: null } });
 }

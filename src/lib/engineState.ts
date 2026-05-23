@@ -2,6 +2,21 @@ export interface ClassifiedNewsItem {
   id: string; timestamp: number; source: string; region: string;
   headline: string; summary: string; sentiment: string;
   impactScore: number; tickers: string[]; url?: string;
+  isElite?: boolean;
+  llmAnalyzed?: boolean;
+  llmReasoning?: string;
+  llmUrgency?: number;
+  llmImpactLevel?: string;
+  macroEventId?: string;
+}
+
+export interface EngineMacroShock {
+  active: boolean;
+  source: string;
+  headline: string;
+  forcedRegime: 'PANIC' | 'HIGH_VOLATILITY';
+  detectedAt: number;
+  impactIds: string[];
 }
 
 export interface EngineHealth {
@@ -18,6 +33,7 @@ export interface EngineHealth {
   aiLearningResult: string;
   macroShockActive: boolean;
   macroShockInfo: string;
+  macroShockDetail: EngineMacroShock | null;
   quotesPayload: string | null;
   sseClients: number;
   memoryMB: number;
@@ -60,7 +76,7 @@ function getState(): EngineHealth {
     modelsTrained: 0, predictionsStored: 0, historyEntries: 0,
     lastNewsCycle: 0, newsItems: [],
     lastAILearning: 0, aiLearningResult: '',
-    macroShockActive: false, macroShockInfo: '',
+    macroShockActive: false, macroShockInfo: '', macroShockDetail: null,
     quotesPayload: null,
     sseClients: 0,
     memoryMB: 0,
@@ -114,10 +130,11 @@ export function markAILearning(result: string) {
   s.aiLearningResult = result;
   s.cycleCounters.ai++;
 }
-export function markMacroShock(active: boolean, info: string) {
+export function markMacroShock(active: boolean, info: string, detail: EngineMacroShock | null = null) {
   const s = getState();
   s.macroShockActive = active;
   s.macroShockInfo = info;
+  s.macroShockDetail = detail;
 }
 export function markMemoryMB(mb: number) { const s = getState(); s.memoryMB = mb; s.lastMemoryCheck = Date.now(); }
 export function markSSEClients(n: number) { getState().sseClients = n; }

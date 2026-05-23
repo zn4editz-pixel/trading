@@ -117,8 +117,17 @@ body {
 .status-dot.red { color: #ef4444; box-shadow: 0 0 6px #ef4444; }
 
 /* Smooth price transitions — enables flowing feel on value/color changes */
-.price-value { transition: color 0.2s ease; }
+.price-value { transition: color 0.2s ease, background-color 0.4s ease; }
 .price-change { transition: color 0.2s ease; }
+
+@keyframes price-flash {
+  0% { background-color: rgba(34, 197, 94, 0.35); color: #86efac; }
+  100% { background-color: transparent; color: inherit; }
+}
+.price-flash {
+  animation: price-flash 0.7s ease-out;
+  border-radius: 4px;
+}
 
 @keyframes flash-up {
   0% { background-color: rgba(34, 197, 94, 0.15); }

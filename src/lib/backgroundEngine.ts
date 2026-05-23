@@ -5,13 +5,17 @@ import { type OHLC } from './technicalAnalysis';
 import { computeModelParams, predictWithModel, type MLModel } from './mlEngine';
 import { runAdaptiveLearning } from './ai/knowledgeBase';
 import YahooFinance from 'yahoo-finance2';
-import { markEngineRunning, markQuote, markMLCycle, markHistoryCount, markNewsCycle, markAILearning, markMacroShock, markMemoryMB, markError, markSSEClients, markActiveFetches, markSelfAwareness, markLLMConfigured, markLLMAnalysis, markStrategyExplore, type ClassifiedNewsItem } from './engineState';
-import { classifySentiment } from './newsStore';
+import { markEngineRunning, markQuote, markMLCycle, markHistoryCount, markNewsCycle, markAILearning, markMacroShock, markMemoryMB, markError, markSSEClients, markActiveFetches, markSelfAwareness, markLLMConfigured, markLLMAnalysis, markStrategyExplore } from './engineState';
+import { fetchClassifiedNews } from './newsFetcher';
+import { processNewsPipeline } from './llmNewsPipeline';
 
 const ENGINE_VERSION = '2.0.0-render';
 
 let _yh: InstanceType<typeof YahooFinance> | null = null;
-function yf() { if (!_yh) _yh = new YahooFinance(); return _yh; }
+function yf() {
+  if (!_yh) _yh = new YahooFinance({ suppressNotices: ['yahooSurvey'] });
+  return _yh;
+}
 const models = new Map<string, MLModel>();
 const MAX_MODELS = 100; // bounded to prevent memory leak
 
@@ -30,6 +34,11 @@ let aiTimer: ReturnType<typeof setInterval> | null = null;
 const activeFetches = new Set<Promise<unknown>>();
 
 let started = false;
+let mlCursor = 0;
+
+const QUOTE_INTERVAL_MS = process.env.RENDER === 'true' ? 3000 : 1000;
+const ML_BATCH_SIZE = process.env.NODE_ENV === 'development' ? 10 : 18;
+const MEMORY_PRESSURE_MB = process.env.RENDER === 'true' ? 420 : 512;
 
 function log(msg: string) { console.log(`[Engine] ${msg}`); }
 function warn(msg: string) { console.warn(`[Engine] ${msg}`); }
@@ -44,12 +53,17 @@ function checkMemory(): void {
     const usage = process.memoryUsage();
     const heapMB = Math.round(usage.heapUsed / 1024 / 1024);
     markMemoryMB(heapMB);
-    if (heapMB > 300) {
-      warn(`High memory (${heapMB}MB), clearing caches`);
-      historyCache.clear();
-      seenHeadlines.clear();
-      models.clear();
-      markError(`memory-pressure: ${heapMB}MB exceeded 300MB threshold`);
+    if (heapMB > MEMORY_PRESSURE_MB) {
+      warn(`High memory (${heapMB}MB), trimming history cache only`);
+      if (historyCache.size > 20) {
+        const toDelete = historyCache.size - 20;
+        let n = 0;
+        for (const key of historyCache.keys()) {
+          historyCache.delete(key);
+          if (++n >= toDelete) break;
+        }
+      }
+      markError(`memory-pressure: ${heapMB}MB exceeded ${MEMORY_PRESSURE_MB}MB threshold`);
     }
   } catch { /* process.memoryUsage unavailable */ }
 }
@@ -73,7 +87,7 @@ function processHealthBeat(): void {
       const usage = process.memoryUsage();
       const heapMB = Math.round(usage.heapUsed / 1024 / 1024);
       markMemoryMB(heapMB);
-      if (heapMB > 300) {
+      if (heapMB > MEMORY_PRESSURE_MB) {
         warn(`Health beat: ${heapMB}MB — high memory`);
       }
     } catch { /* ignore */ }
@@ -100,165 +114,23 @@ function processHealthBeat(): void {
   }, 60000);
 }
 
-// === News helpers ===
-const seenHeadlines = new Set<string>();
-
-function isDuplicate(headline: string): boolean {
-  const key = headline.toLowerCase().replace(/[^a-z0-9]/g, '');
-  if (seenHeadlines.has(key)) return true;
-  seenHeadlines.add(key);
-  if (seenHeadlines.size > 500) seenHeadlines.clear();
-  return false;
-}
-
-function sanitizeHeadline(text: string): string {
-  return text.replace(/<[^>]*>/g, '').replace(/[<>"'&]/g, c => ({ '<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;','&':'&amp;' }[c]||c));
-}
-
-async function fetchYahooFinanceNews(): Promise<{ headline: string; source: string; tickers: string[]; url?: string }[] | null> {
-  try {
-    const sampleTickers = ALL_TICKERS.map(t => tickerToYahoo(t)).join(',');
-    const url = `https://query1.finance.yahoo.com/v1/finance/news?symbols=${sampleTickers}&region=US&lang=en-US`;
-    const res = await fetch(url, {
-      headers: { 'User-Agent': 'Mozilla/5.0', 'Accept': 'application/json' },
-      signal: AbortSignal.timeout(8000),
-    });
-    if (!res.ok) return null;
-    const data = await res.json();
-    const rawItems: Record<string, unknown>[] | undefined =
-      (Array.isArray(data?.main) ? data.main : undefined) ??
-      (Array.isArray(data?.items) ? data.items : undefined) ??
-      (Array.isArray(data?.data) ? data.data : undefined) ??
-      (Array.isArray(data) ? data : undefined) ?? null;
-    if (!rawItems) return null;
-    return rawItems.slice(0, 30).map((item: Record<string, unknown>) => ({
-      headline: typeof item.title === 'string' ? item.title : typeof item.headline === 'string' ? item.headline : '',
-      source: typeof item.publisher === 'string' ? item.publisher : 'Yahoo Finance',
-      tickers: (Array.isArray(item.relatedTickers) ? item.relatedTickers : []).map((t: unknown) => String(t).replace('.NS', '')).filter((t: string) => ALL_TICKERS.includes(t)),
-      url: typeof item.link === 'string' ? item.link : typeof item.url === 'string' ? item.url : undefined,
-    })).filter((item: { headline: string }) => item.headline.length > 10 && !isDuplicate(item.headline));
-  } catch { return null; }
-}
-
-async function fetchMarketWatchNews(): Promise<{ headline: string; source: string; tickers: string[]; url?: string }[] | null> {
-  try {
-    const url = 'https://feeds.content.dowjones.io/public/rss/mw_top_stories';
-    const res = await fetch(url, { signal: AbortSignal.timeout(6000) });
-    if (!res.ok) return null;
-    const text = await res.text();
-    const items: { headline: string; source: string; tickers: string[]; url?: string }[] = [];
-    const titleRegex = /<title[^>]*>([^<]+)<\/title>/gi;
-    const linkRegex = /<link[^>]*>([^<]+)<\/link>/gi;
-    const titles: string[] = [];
-    const links: string[] = [];
-    let m;
-    while ((m = titleRegex.exec(text)) !== null) { const t = m[1].trim(); if (!t.startsWith('MarketWatch') && !t.startsWith('Top Stories')) titles.push(t); }
-    while ((m = linkRegex.exec(text)) !== null) { const l = m[1].trim(); if (l.startsWith('http')) links.push(l); }
-    for (let i = 0; i < Math.min(titles.length, links.length, 20); i++) {
-      if (isDuplicate(titles[i])) continue;
-      const tickersFound = ALL_TICKERS.filter(t => titles[i].toUpperCase().includes(t));
-      items.push({ headline: titles[i], source: 'MarketWatch', tickers: tickersFound, url: links[i] });
-    }
-    return items.length > 0 ? items : null;
-  } catch { return null; }
-}
-
-async function fetchMoneycontrolNews(): Promise<{ headline: string; source: string; tickers: string[]; url?: string }[] | null> {
-  try {
-    const url = 'https://www.moneycontrol.com/rss/MCtopnews.xml';
-    const res = await fetch(url, { signal: AbortSignal.timeout(6000) });
-    if (!res.ok) return null;
-    const text = await res.text();
-    const items: { headline: string; source: string; tickers: string[]; url?: string }[] = [];
-    const titleRegex = /<title[^>]*>([^<]+)<\/title>/gi;
-    const linkRegex = /<link[^>]*>([^<]+)<\/link>/gi;
-    const titles: string[] = [];
-    const links: string[] = [];
-    let m;
-    while ((m = titleRegex.exec(text)) !== null) { const t = m[1].trim(); if (!t.startsWith('Moneycontrol') && !t.includes('News')) titles.push(t); }
-    while ((m = linkRegex.exec(text)) !== null) { const l = m[1].trim(); if (l.startsWith('http')) links.push(l); }
-    for (let i = 0; i < Math.min(titles.length, links.length, 20); i++) {
-      if (isDuplicate(titles[i])) continue;
-      const tickersFound = ALL_TICKERS.filter(t => titles[i].toUpperCase().includes(t));
-      items.push({ headline: titles[i], source: 'Moneycontrol', tickers: tickersFound, url: links[i] });
-    }
-    return items.length > 0 ? items : null;
-  } catch { return null; }
-}
-
-function classifyAndFormat(rawItems: { headline: string; source: string; tickers: string[]; url?:string }[]): ClassifiedNewsItem[] {
-  const classifiedNews = rawItems.map((item, idx) => {
-    const sentiment = classifySentiment(item.headline);
-    const indianOnly = ['RELIANCE','TCS','HDFCBANK','INFY','ICICIBANK','SBIN','ITC','KOTAKBANK','AXISBANK','LT','BHARTIARTL','HCLTECH','SUNPHARMA','TITAN','ASIANPAINT','MARUTI','NTPC','ONGC','POWERGRID','ULTRACEMCO','BAJFINANCE','ADANIPORTS','HINDUNILVR','WIPRO','TRENT','HDFCLIFE','TATAMOTORS','M&M','KALYANKJ','COLPAL','NESTLEIND','BANDHANBNK','MARICO','INDUSINDBK','EICHERMOT','BRITANNIA','DMART','JSWSTEAM','BAJAJFINSV','GRASIM','HEROMOTOCO','CIPLA','DIVISLAB','TECHM','APOLLOHOSP','HAL','PIDILITIND','ADANIENT','SHRIRAMFIN','HAVELLS','TATACONSUM','DLF','AVENUE','SBILIFE','LTIM','ICICIPRULI','ATGL','ICICIGI','MOTHERSON','IEX','VODAFONE','IDEA','HINDALCO','VEDL','ZOMATO','PAGEIND','COALINDIA','POLICYBZR'];
-    const hasIndianTickers = item.tickers.some(t => indianOnly.includes(t));
-    const wordCount = item.headline.split(' ').length;
-    const impactBase = sentiment === 'BULLISH' ? 55 : sentiment === 'BEARISH' ? 55 : 30;
-    const tickerBonus = Math.min(25, item.tickers.length * 8);
-    const lengthBonus = Math.min(10, wordCount * 1.5);
-    const impactScore = Math.min(95, impactBase + tickerBonus + lengthBonus);
-    return {
-      id: `news-${Date.now()}-${idx}`,
-      timestamp: Date.now(),
-      source: item.source,
-      region: hasIndianTickers ? 'INDIAN' : 'INTERNATIONAL' as const,
-      headline: item.headline,
-      summary: item.headline,
-      sentiment,
-      impactScore,
-      tickers: item.tickers,
-      url: item.url,
-    };
-  });
-  return classifiedNews.filter(item => item.headline.length > 10);
-}
-
 async function runNewsCycle(): Promise<void> {
   if (shuttingDown) return;
   try {
-    const [yahooNews, marketWatchNews, moneycontrolNews] = await Promise.all([
-      fetchYahooFinanceNews(), fetchMarketWatchNews(), fetchMoneycontrolNews(),
-    ]);
-    const rawItems: { headline: string; source: string; tickers: string[]; url?: string }[] = [];
-    if (yahooNews) { for (const item of yahooNews) rawItems.push({ ...item, headline: sanitizeHeadline(item.headline) }); }
-    if (marketWatchNews) { for (const item of marketWatchNews) rawItems.push({ ...item, headline: sanitizeHeadline(item.headline) }); }
-    if (moneycontrolNews) { for (const item of moneycontrolNews) rawItems.push({ ...item, headline: sanitizeHeadline(item.headline) }); }
-    const classified = classifyAndFormat(rawItems);
-    if (classified.length > 0) {
-      try {
-        const { isLLMConfigured, analyzeNewsWithLLM } = require('./llmIntegration');
-        if (isLLMConfigured()) {
-          const llmPromises = classified.slice(0, 5).map(item =>
-            analyzeNewsWithLLM(item.headline, item.source, item.tickers).catch(() => null)
-          );
-          const llmResults = await Promise.allSettled(llmPromises);
-          for (let i = 0; i < llmResults.length; i++) {
-            const r = llmResults[i];
-            if (r.status === 'fulfilled' && r.value && i < classified.length) {
-              classified[i].sentiment = r.value.sentiment;
-              classified[i].impactScore = Math.round(
-                classified[i].impactScore * 0.4 + r.value.sentimentScore * 0.6
-              );
-            }
-          }
-          log(`LLM enhanced ${llmResults.filter(r => r.status === 'fulfilled' && r.value).length}/${classified.length} news items`);
-        }
-      } catch { /* llm unavailable */ }
-      markNewsCycle(classified);
+    const raw = await fetchClassifiedNews();
+    if (raw.length === 0) return;
+
+    const { items, macro, llmEnhanced } = await processNewsPipeline(raw);
+    markNewsCycle(items);
+
+    if (macro) {
+      markMacroShock(true, `${macro.source}: ${macro.headline.slice(0, 120)}`, macro);
+      log(`MACRO SHOCK: ${macro.forcedRegime} — ${macro.headline.slice(0, 80)}`);
+    } else {
+      markMacroShock(false, '', null);
     }
-    // Macro shock detection from news
-    for (const item of classified) {
-      if (['Reuters','Bloomberg','Associated Press','CNBC','Financial Times'].includes(item.source)) {
-        const shockKeywords = ['sanctions','crash','war','emergency','bankruptcy','default','crisis','collapse','ban','tariff'];
-        const lower = item.headline.toLowerCase();
-        for (const kw of shockKeywords) {
-          if (lower.includes(kw)) {
-            markMacroShock(true, `${item.source}: ${item.headline.slice(0, 120)}`);
-            return;
-          }
-        }
-      }
-    }
-    if (classified.length > 0) markMacroShock(false, '');
+
+    log(`News cycle: ${items.length} items, LLM enhanced ${llmEnhanced}`);
   } catch (e) { warn(`News cycle error: ${e}`); }
 }
 
@@ -301,13 +173,31 @@ async function rateLimitedHistory(ticker: string): Promise<OHLC[] | null> {
   } catch { return null; }
 }
 
+async function runQuoteCycle(): Promise<void> {
+  if (shuttingDown) return;
+  try {
+    const data = await fetchQuotesFromYahoo();
+    const body = JSON.stringify({ ...data, timestamp: Date.now() });
+    markQuote(body);
+  } catch (e) {
+    warn(`Quote fetch failed: ${e}`);
+    markError(`quote-fetch: ${e}`);
+  }
+  checkMemory();
+}
+
 async function runMLCycle(): Promise<void> {
   if (shuttingDown) return;
-  log('ML cycle starting...');
+  const batch: string[] = [];
+  for (let i = 0; i < ML_BATCH_SIZE; i++) {
+    batch.push(ALL_TICKERS[(mlCursor + i) % ALL_TICKERS.length]);
+  }
+  mlCursor = (mlCursor + ML_BATCH_SIZE) % ALL_TICKERS.length;
+  log(`ML batch (${batch.length} tickers, cursor ${mlCursor})...`);
   const supabase = getServiceClient();
   if (!supabase) log('ML cycle: no Supabase service client — predictions not persisted');
   let trained = 0, preds = 0;
-  for (const ticker of ALL_TICKERS) {
+  for (const ticker of batch) {
     if (shuttingDown) { log('ML cycle aborted — shutting down'); break; }
     try {
       const fetchPromise = rateLimitedHistory(ticker);
@@ -349,10 +239,14 @@ async function runMLCycle(): Promise<void> {
         } catch (e) { markError(`ml-supabase: ${ticker} ${e}`); }
       }
     } catch (e) { markError(`ml-ticker: ${ticker} ${e}`); }
-    await new Promise(r => setTimeout(r, 1000)); // throttle: 500ms -> 1000ms
+    await new Promise<void>(r => setImmediate(r));
   }
   markMLCycle(trained, preds);
-  log(`ML cycle done: ${trained} models, ${preds} predictions`);
+  log(`ML batch done: ${trained} models, ${preds} predictions`);
+}
+
+export function isBackgroundEngineStarted(): boolean {
+  return started;
 }
 
 export function startBackgroundEngine(): void {
@@ -370,37 +264,27 @@ export function startBackgroundEngine(): void {
     }
   } catch { /* process not fully available */ }
 
-  // Throttled: quotes every 3s instead of 1s (reduces Render CPU ~67%)
-  quoteTimer = setInterval(async () => {
-    if (shuttingDown) return;
-    try {
-      const data = await fetchQuotesFromYahoo();
-      const body = JSON.stringify({ ...data, timestamp: Date.now() });
-      markQuote(body);
-    } catch (e) { warn(`Quote fetch failed: ${e}`); markError(`quote-fetch: ${e}`); }
-    checkMemory();
-  }, 3000);
+  void runQuoteCycle();
+  quoteTimer = setInterval(() => { void runQuoteCycle(); }, QUOTE_INTERVAL_MS);
 
-  // Cold start: stagger intervals to avoid CPU spike
   const scheduleML = () => {
     if (shuttingDown) return;
     mlTimer = setTimeout(async () => {
       try { await runMLCycle(); } catch (e) { warn(`ML cycle error: ${e}`); markError(`ml-cycle: ${e}`); }
       scheduleML();
-    }, 5 * 60 * 1000);
+    }, process.env.NODE_ENV === 'development' ? 2 * 60 * 1000 : 5 * 60 * 1000);
   };
-  // First ML cycle delayed to 30s (was 10s) — let cold start settle
   mlTimer = setTimeout(async () => {
     try { await runMLCycle(); } catch (e) { warn(`Initial ML cycle error: ${e}`); markError(`initial-ml: ${e}`); }
     scheduleML();
-  }, 30000);
+  }, 15000);
 
-  // News cycle every 3 minutes (was 2) — less CPU, still fresh
+  // News + LLM analysis every 90s
   newsTimer = setInterval(async () => {
     if (shuttingDown) return;
     await runNewsCycle();
-  }, 180000);
-  setTimeout(() => runNewsCycle(), 15000); // first at 15s (was 5s)
+  }, 90000);
+  setTimeout(() => runNewsCycle(), 10000);
 
   // AI learning cycle every 20 minutes (was 15) — less CPU
   aiTimer = setInterval(async () => {
@@ -409,7 +293,7 @@ export function startBackgroundEngine(): void {
   }, 1200000);
   setTimeout(() => runAILearningCycle(), 180000); // first at 3min (was 2min)
 
-  log(`Engine v${ENGINE_VERSION} started — 3s quotes, 5min ML, 3min news, 20min AI`);
+  log(`Engine v${ENGINE_VERSION} started — ${QUOTE_INTERVAL_MS}ms quotes, batched ML (${ML_BATCH_SIZE}/cycle), 3min news, 20min AI`);
   log(`Render platform: ${process.env.RENDER ? 'yes' : 'no'}`);
 }
 

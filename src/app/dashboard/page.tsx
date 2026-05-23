@@ -102,11 +102,13 @@ function WorkspaceView() {
   const router = useRouter();
   const { indices, isLive, stocks } = useMarketData();
   const [time, setTime] = useState('');
+  const [mounted, setMounted] = useState(false);
   const [isAdmin, setIsAdmin] = useState(false);
   const [guestName, setGuestName] = useState('');
   const [now, setNow] = useState(0);
 
   useEffect(() => {
+    setMounted(true);
     const role = getSessionRole();
     setIsAdmin(role === 'admin');
     if (role === 'guest') {
@@ -121,7 +123,7 @@ function WorkspaceView() {
     router.push(`/dashboard?view=${v}`);
   }, [router]);
 
-  const session = useMemo(() => getSessionCookie(), [now]);
+  const session = useMemo(() => (mounted ? getSessionCookie() : null), [now, mounted]);
 
   useEffect(() => {
     setNow(Date.now());
@@ -174,20 +176,23 @@ function WorkspaceView() {
   const sentimentLabel = sentimentScore > 60 ? 'Bullish' : sentimentScore > 45 ? 'Neutral' : 'Bearish';
   const sentimentColor = sentimentLabel === 'Bullish' ? 'text-emerald-400' : sentimentLabel === 'Neutral' ? 'text-yellow-400' : 'text-red-400';
 
-  const navItems: { id: NavView; icon: string; label: string }[] = isAdmin
-    ? [
-        { id: 'overview', icon: '📊', label: 'Dashboard' },
-        { id: 'chart', icon: '📈', label: 'Fullscreen Chart' },
-        { id: 'stocks', icon: '💹', label: 'Stock Lists' },
-        { id: 'predictions', icon: '🎯', label: 'Predictions' },
-        { id: 'trust', icon: '🔐', label: 'AI Trust Engine' },
-        { id: 'prices', icon: '💰', label: 'Live Prices' },
-      ]
-    : [
-        { id: 'overview', icon: '📊', label: 'Dashboard' },
-        { id: 'chart', icon: '📈', label: 'Fullscreen Chart' },
-        { id: 'prices', icon: '💰', label: 'Live Prices' },
-      ];
+  const navItems: { id: NavView; icon: string; label: string }[] = useMemo(() => {
+    const adminNav = [
+      { id: 'overview' as NavView, icon: '📊', label: 'Dashboard' },
+      { id: 'chart' as NavView, icon: '📈', label: 'Fullscreen Chart' },
+      { id: 'stocks' as NavView, icon: '💹', label: 'Stock Lists' },
+      { id: 'predictions' as NavView, icon: '🎯', label: 'Predictions' },
+      { id: 'trust' as NavView, icon: '🔐', label: 'AI Trust Engine' },
+      { id: 'prices' as NavView, icon: '💰', label: 'Live Prices' },
+    ];
+    const guestNav = [
+      { id: 'overview' as NavView, icon: '📊', label: 'Dashboard' },
+      { id: 'chart' as NavView, icon: '📈', label: 'Fullscreen Chart' },
+      { id: 'prices' as NavView, icon: '💰', label: 'Live Prices' },
+    ];
+    if (!mounted) return adminNav;
+    return isAdmin ? adminNav : guestNav;
+  }, [mounted, isAdmin]);
 
   const renderMainContent = () => {
     switch (view) {
@@ -249,10 +254,10 @@ function WorkspaceView() {
           {/* Supplementary widgets below main dashboard */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-5">
             <EndOfDayReport />
-            {isAdmin && <LearningProgress />}
+            {mounted && isAdmin && <LearningProgress />}
           </div>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-5">
-            {isAdmin && <ShareAccessPanel />}
+            {mounted && isAdmin && <ShareAccessPanel />}
             <div className="border border-slate-800 bg-slate-900/20 rounded-xl p-3 sm:p-4">
               <div className="text-[7px] font-bold text-slate-500 uppercase tracking-widest font-mono mb-2 sm:mb-3">Sector Performance</div>
               <div className="grid grid-cols-2 gap-2 sm:gap-3">
@@ -275,7 +280,7 @@ function WorkspaceView() {
 
   return (
     <>
-      {isAdmin && <AISelfLearningLoop />}
+      {mounted && isAdmin && <AISelfLearningLoop />}
       <div className="max-w-7xl mx-auto px-1 sm:px-4 lg:px-6">
         {/* Horizontal tab bar — replaces old sidebar nav */}
         <div className="flex gap-1 overflow-x-auto pb-1 -mx-1 sm:mx-0 scrollbar-none mb-3 sm:mb-4">
@@ -298,7 +303,7 @@ function WorkspaceView() {
         </div>
 
         {/* Guest welcome banner */}
-        {!isAdmin && session && (
+        {mounted && !isAdmin && session && (
           <div className="mb-3 sm:mb-4 flex items-center gap-2 bg-gradient-to-r from-blue-500/5 to-indigo-500/5 border border-blue-500/20 rounded-xl px-3 sm:px-4 py-2 sm:py-2.5">
             <div className="w-6 h-6 sm:w-7 sm:h-7 rounded-full bg-gradient-to-br from-blue-400 to-indigo-500 flex items-center justify-center text-white text-[8px] sm:text-[10px] font-bold font-mono shrink-0">
               {guestName.charAt(0).toUpperCase()}
@@ -315,7 +320,7 @@ function WorkspaceView() {
         )}
 
         {/* Admin controls bar */}
-        {isAdmin && (
+        {mounted && isAdmin && (
           <div className="mb-3 sm:mb-4 flex items-center justify-end gap-2">
             <button onClick={() => { destroySessionCookie(); window.location.href = '/login'; }}
               className="text-[7px] sm:text-[8px] font-mono text-slate-500 hover:text-white px-2 py-1 rounded-lg border border-slate-700/50 hover:border-slate-600 transition-all">
@@ -336,12 +341,12 @@ function WorkspaceView() {
                view === 'prices' ? '💰 Live Market Prices' : '📊 Dashboard'}
             </h1>
             <div className="flex items-center gap-1.5 sm:gap-2 mt-0.5">
-              <span className="text-[7px] sm:text-[9px] text-slate-500 font-mono">Real Yahoo Finance · Updates 1s</span>
+              <span className="text-[7px] sm:text-[9px] text-slate-500 font-mono">Yahoo live feed · 1s (incl. pre/post-market & 1m trades)</span>
               <span className="text-[8px] text-slate-600 font-mono">{time}</span>
             </div>
           </div>
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-            {!isAdmin && session ? (() => {
+            {mounted && !isAdmin && session ? (() => {
               const remaining = Math.max(0, session.expiresAt - now);
               const h = Math.floor(remaining / 3600000);
               const m = Math.floor((remaining % 3600000) / 60000);

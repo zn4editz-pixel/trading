@@ -1,36 +1,68 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Quantum Alpha Terminal (Trading Dashboard)
 
-## Getting Started
+Real-time market dashboard with Yahoo Finance quotes, SSE streaming, AI technical analysis, news feed, and optional Groq/OpenAI LLM explanations.
 
-First, run the development server:
+## Quick start (local)
+
+1. **Install dependencies**
+
+```bash
+npm install
+```
+
+2. **Configure environment** — copy `.env.example` to `.env.local` and set at minimum:
+
+| Variable | Purpose |
+|----------|---------|
+| `NEXT_PUBLIC_ADMIN_EMAIL` | Login email |
+| `NEXT_PUBLIC_ADMIN_PASSWORD` | Login password |
+| `ADMIN_EMAIL` / `ADMIN_PASSWORD` | Same values (server-side auth) |
+
+Optional but recommended:
+
+- `NEXT_PUBLIC_SUPABASE_URL` + `NEXT_PUBLIC_SUPABASE_ANON_KEY` — cloud sync
+- `SUPABASE_SERVICE_KEY` — background ML persistence
+- `LLM_API_KEY` — free Groq key for AI news/explanations ([console.groq.com](https://console.groq.com))
+
+3. **Run the dev server** (only one instance)
 
 ```bash
 npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Open [http://localhost:3000](http://localhost:3000), sign in, then open the dashboard.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+4. **Verify realtime pipeline**
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+```bash
+curl http://localhost:3000/api/health
+curl http://localhost:3000/api/quotes
+curl http://localhost:3000/api/news
+```
 
-## Learn More
+Healthy engine shows `engine.running: true` and `lastQuoteAge` under a few seconds.
 
-To learn more about Next.js, take a look at the following resources:
+## Architecture
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+- **Background engine** (`src/lib/backgroundEngine.ts`) — started via `instrumentation.ts` on Node (skipped on Vercel). Fetches quotes every 1s locally (3s on Render), news every 3 minutes, ML in small batches so API routes stay responsive.
+- **SSE** (`/api/stream`) — pushes cached quote JSON to the browser every 500ms–1s.
+- **Client** (`MarketDataContext`) — polls `/api/quotes` + listens to SSE; loads OHLC history in priority batches.
+- **AI** — client-side TA + ML; optional LLM via `/api/llm` when `LLM_API_KEY` is set.
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+## Production build
 
-## Deploy on Vercel
+```bash
+npm run build
+npm start
+```
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+On Render, set `RENDER=true` for 3s quote interval and enable the 24/7 engine.
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+## Troubleshooting
+
+| Symptom | Fix |
+|---------|-----|
+| Dashboard empty / frozen prices | Ensure only one `npm run dev` process; check `/api/health` |
+| `/api/quotes` slow | Restart dev server; ML now runs in batches to avoid blocking |
+| No AI text explanations | Add `LLM_API_KEY` (Groq free tier works) |
+| Login fails | Set `ADMIN_EMAIL` and `ADMIN_PASSWORD` in `.env.local` |

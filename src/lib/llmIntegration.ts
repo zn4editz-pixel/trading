@@ -94,16 +94,18 @@ export async function analyzeNewsWithLLM(
   const cached = analysisCache.get(cacheKey);
   if (cached && Date.now() - cached.cachedAt < CACHE_TTL) return cached.result;
 
-  const systemPrompt = `You are a financial news analyst. Analyze the given news headline and return ONLY a valid JSON object with these fields:
+  const systemPrompt = `You are a senior macro trading desk analyst monitoring breaking news, verified geopolitical events, and market-moving headlines (Reuters, Bloomberg, central banks, wars, sanctions, emergencies).
+Analyze impact on Indian (NSE) and US equities. Return ONLY valid JSON:
 {
   "sentiment": "BULLISH" | "BEARISH" | "NEUTRAL",
   "sentimentScore": 0-100,
-  "affectedTickers": ["list", "of", "relevant", "tickers"],
+  "affectedTickers": ["RELIANCE","AAPL","etc"],
   "impactLevel": "HIGH" | "MODERATE" | "LOW",
-  "reasoning": "brief explanation of analysis",
-  "keyEntities": ["company", "person", "market", "etc"],
+  "reasoning": "2-3 sentences: what happened, who is affected, trading implication",
+  "keyEntities": ["entities"],
   "urgency": 0-100
-}`;
+}
+Use urgency 80+ for wars, sanctions, Fed surprises, crashes, pandemics, defaults.`;
 
   const userPrompt = `News source: ${source}\nHeadline: ${headline}\nKnown related tickers: ${tickers.join(', ') || 'none'}`;
 

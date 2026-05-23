@@ -1,11 +1,17 @@
 'use client';
-import React, { useState } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import { useMarketData } from '@/lib/MarketDataContext';
 import { NIFTY_TICKERS, INTERNATIONAL_TICKERS } from '@/lib/marketConfig';
 
 export default function LiveMarketPrices() {
-  const { stocks, connectionStatus } = useMarketData();
-  const isLive = connectionStatus !== 'disconnected';
+  const { stocks, connectionStatus, market, lastFetchAt, feedPulse, dataVersion } = useMarketData();
+  const connected = connectionStatus !== 'disconnected';
+  const flashRef = useRef<Record<string, number>>({});
+  const [, setFlashTick] = useState(0);
+
+  useEffect(() => {
+    setFlashTick(t => t + 1);
+  }, [dataVersion]);
   const [filterMarket, setFilterMarket] = useState<'ALL' | 'INDIAN' | 'INTERNATIONAL'>('ALL');
   const [sortBy, setSortBy] = useState<'changePercent' | 'volume' | 'price'>('changePercent');
 
@@ -36,9 +42,8 @@ export default function LiveMarketPrices() {
         <div>
           <h2 className="text-lg font-bold text-white font-mono tracking-tight">💹 Live Market Prices — Real-Time Feed</h2>
           <p className="text-[9px] text-slate-500 font-mono">
-            Real data from Yahoo Finance · Updates every 10s
-            {connectionStatus === 'disconnected' && <span className="text-red-400 ml-2">⚠️ No connection — data frozen</span>}
-            {connectionStatus === 'drifting' && <span className="text-emerald-600 ml-2 text-[7px]">smooth interpolation</span>}
+            Yahoo Finance · live feed every 1s (quotes + 1m last trade, incl. pre/post-market)
+            {connectionStatus === 'disconnected' && <span className="text-red-400 ml-2">⚠️ No connection</span>}
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -60,7 +65,7 @@ export default function LiveMarketPrices() {
           </select>
           <span className="text-[8px] text-slate-600 font-mono flex items-center gap-1 bg-slate-950 px-2 py-1 rounded-full border border-slate-800">
             <span className={`h-1.5 w-1.5 rounded-full ${connectionStatus === 'disconnected' ? 'bg-red-500' : 'bg-emerald-500 animate-pulse'}`} />
-            {count} stocks · {connectionStatus === 'disconnected' ? 'OFFLINE' : connectionStatus === 'drifting' ? 'STALE' : 'LIVE'}
+            {count} stocks · {connected ? `LIVE #${feedPulse}` : 'OFFLINE'}
           </span>
         </div>
       </div>
@@ -97,20 +102,23 @@ export default function LiveMarketPrices() {
         </div>
 
         <div className="max-h-[600px] overflow-y-auto custom-scrollbar">
-          {filtered.map(({ ticker, data: s, market }) => {
+          {filtered.map(({ ticker, data: s, market: mkt }) => {
             const dayRange = s.high - s.low || 1;
             const posFromLow = ((s.price - s.low) / dayRange) * 100;
-            const currency = market === 'INDIAN' ? '₹' : '$';
+            const currency = mkt === 'INDIAN' ? '₹' : '$';
+            const prev = flashRef.current[ticker];
+            const priceChanged = prev !== undefined && prev !== s.price;
+            flashRef.current[ticker] = s.price;
             return (
               <div key={ticker} className={`grid grid-cols-6 sm:grid-cols-10 lg:grid-cols-12 gap-1 sm:gap-2 px-2 sm:px-4 py-2 sm:py-2.5 text-[8px] sm:text-[10px] font-mono items-center hover:bg-slate-800/20 border-b border-slate-800/20 ${
                 s.change >= 0 ? 'bg-emerald-950/5' : 'bg-red-950/5'
               }`}>
                 <div className="col-span-1 font-bold text-white flex items-center gap-1 truncate" title={ticker}>
-                  <span className="hidden sm:inline">{market === 'INDIAN' ? '🇮🇳' : '🇺🇸'}</span>
+                  <span className="hidden sm:inline">{mkt === 'INDIAN' ? '🇮🇳' : '🇺🇸'}</span>
                   {ticker}
                 </div>
                 <div className="col-span-2 hidden sm:block text-slate-400 truncate text-[7px] sm:text-[9px]" title={s.name}>{s.name}</div>
-                <div className="col-span-1 text-right font-bold text-white text-[9px] sm:text-[11px] price-value">{currency}{s.price.toFixed(2)}</div>
+                <div className={`col-span-1 text-right font-bold text-white text-[9px] sm:text-[11px] price-value ${priceChanged ? 'price-flash' : ''}`}>{currency}{s.price.toFixed(2)}</div>
                 <div className={`col-span-1 text-right font-bold price-change ${s.change >= 0 ? 'text-emerald-400' : 'text-red-400'}`}>
                   {s.change >= 0 ? '+' : ''}{s.change.toFixed(2)}
                 </div>
@@ -148,10 +156,13 @@ export default function LiveMarketPrices() {
       </div>
 
       <div className="flex items-center justify-between text-[8px] text-slate-600 font-mono border-t border-slate-800/50 pt-3">
-        <span>Real data from Yahoo Finance · Updates every 10s{connectionStatus === 'drifting' ? ' · Smooth 1s interpolation active' : ''}{connectionStatus === 'disconnected' ? ' · Data frozen — no connection' : ''}</span>
+        <span>
+          {market.statusMessage}
+          {lastFetchAt ? ` · poll #${feedPulse} · ${Math.max(0, Math.round((Date.now() - lastFetchAt) / 1000))}s ago` : ''}
+        </span>
         <span className="flex items-center gap-1">
-          <span className={`h-1.5 w-1.5 rounded-full ${connectionStatus === 'disconnected' ? 'bg-red-500' : 'bg-emerald-500 animate-pulse'}`} />
-          {connectionStatus === 'disconnected' ? 'Offline' : connectionStatus === 'drifting' ? 'Live ~' : 'Live'}
+          <span className={`h-1.5 w-1.5 rounded-full ${connected ? 'bg-emerald-500 animate-pulse' : 'bg-red-500'}`} />
+          {connected ? 'Live feed' : 'Offline'}
         </span>
       </div>
     </div>

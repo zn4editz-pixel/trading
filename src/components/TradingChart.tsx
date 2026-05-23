@@ -3,7 +3,7 @@ import React, { useEffect, useRef, useState, useMemo, useCallback } from 'react'
 import { createChart, CandlestickSeries, HistogramSeries, LineSeries, type IChartApi, type ISeriesApi, type LineData, type Time, CrosshairMode, ColorType } from 'lightweight-charts';
 import { useMarketData, type QuoteData } from '@/lib/MarketDataContext';
 import { calculateIndicators, type OHLC, type TAIndicators } from '@/lib/technicalAnalysis';
-import { ALL_TICKERS, INTERNATIONAL_TICKERS, INDEX_SYMBOLS, INDEX_NAMES, getTickerName } from '@/lib/marketConfig';
+import { ALL_TICKERS, INTERNATIONAL_TICKERS, INDEX_SYMBOLS, INDEX_NAMES, getTickerName, tickerToYahoo } from '@/lib/marketConfig';
 import { detectPatterns, generatePatternSignal, type CandlePattern } from '@/lib/patternDetection';
 
 interface ChartCandle { time: Time; open: number; high: number; low: number; close: number; volume: number; }
@@ -160,7 +160,7 @@ export default function TradingChart() {
       }
       setHistoryLoading(true);
       setFetchError(null);
-      const yahooSym = selectedTicker.startsWith('^') ? selectedTicker : `${selectedTicker}.NS`;
+      const yahooSym = selectedTicker.startsWith('^') ? selectedTicker : tickerToYahoo(selectedTicker);
       fetchWithRetry(`/api/history?symbol=${encodeURIComponent(yahooSym)}&interval=${timeframe}`)
         .then(r => r.json())
         .then(data => {

@@ -2,6 +2,7 @@
 import React, { Suspense, useEffect, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { MarketDataProvider } from '@/lib/MarketDataContext';
+import MarketStatusBar from '@/components/MarketStatusBar';
 import { startSessionMonitor, isSessionValid } from '@/lib/sessionManager';
 
 const NAV_ITEMS = [
@@ -126,7 +127,10 @@ export default function DashboardShell({ children }: { children: React.ReactNode
         </aside>
 
         <div className="flex-1 flex flex-col overflow-hidden">
-          <main className="flex-1 overflow-y-auto p-3 sm:p-4 lg:p-8">{children}</main>
+          <main className="flex-1 overflow-y-auto p-3 sm:p-4 lg:p-8">
+            <MarketStatusBar />
+            {children}
+          </main>
         </div>
       </div>
     </MarketDataProvider>

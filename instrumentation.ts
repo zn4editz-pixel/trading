@@ -1,10 +1,15 @@
 import { validateEnv } from './src/lib/env';
 
 export async function register() {
+  if (process.env.NEXT_RUNTIME === 'edge') {
+    console.log('[Instrumentation] Edge runtime — background engine starts on first API request');
+    return;
+  }
+
   const missing = validateEnv();
   if (missing.length > 0) {
-    console.error(`[Instrumentation] Missing environment variables: ${missing.join(', ')}`);
-    console.error('[Instrumentation] App will start but some features may not work');
+    console.warn(`[Instrumentation] Missing environment variables: ${missing.join(', ')}`);
+    console.warn('[Instrumentation] App will start but auth/sync may be limited');
   }
 
   if (process.env.VERCEL) {
