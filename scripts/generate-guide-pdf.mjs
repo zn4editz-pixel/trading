@@ -31,13 +31,18 @@ try {
 
 const browser = await puppeteer.launch({ headless: true });
 const page = await browser.newPage();
+await page.emulateMediaType('print');
 await page.goto(`file://${htmlFile.replace(/\\/g, '/')}`, { waitUntil: 'networkidle0', timeout: 120000 });
+await page.evaluate(() => {
+  document.documentElement.style.backgroundColor = '#020617';
+  document.body.style.backgroundColor = '#020617';
+});
 await page.pdf({
   path: pdfFile,
   format: 'A4',
   printBackground: true,
   preferCSSPageSize: true,
-  margin: { top: '12mm', right: '10mm', bottom: '16mm', left: '10mm' },
+  margin: { top: 0, right: 0, bottom: 0, left: 0 },
 });
 await browser.close();
 console.log('PDF written:', pdfFile);

@@ -20,27 +20,48 @@
       --mono: 'Consolas', 'JetBrains Mono', 'Fira Code', monospace;
     }
     * { box-sizing: border-box; margin: 0; padding: 0; }
-    @page { size: A4; margin: 14mm 12mm 18mm 12mm; }
+    @page {
+      size: A4;
+      margin: 0;
+      background: #020617;
+    }
+    html {
+      width: 210mm;
+      background: #020617 !important;
+      -webkit-print-color-adjust: exact;
+      print-color-adjust: exact;
+    }
     body {
       font-family: system-ui, -apple-system, 'Segoe UI', sans-serif;
-      background: var(--bg);
+      background: #020617 !important;
       color: var(--text);
       font-size: 10.5pt;
       line-height: 1.55;
+      width: 210mm;
+      margin: 0;
+      padding: 0;
+      -webkit-print-color-adjust: exact;
+      print-color-adjust: exact;
     }
     .page {
       position: relative;
-      min-height: 268mm;
-      padding: 0 0 14mm 0;
+      width: 210mm;
+      height: 297mm;
+      min-height: 297mm;
+      max-height: 297mm;
+      background: #020617 !important;
+      padding: 12mm 10mm 14mm 10mm;
       page-break-after: always;
       break-after: page;
+      overflow: hidden;
     }
     .page:last-child { page-break-after: auto; }
     .page-inner {
       display: grid;
       grid-template-columns: 1fr 52mm;
-      gap: 10mm;
+      gap: 8mm;
       align-items: start;
+      height: calc(297mm - 12mm - 14mm - 10mm);
     }
     .main { min-width: 0; }
     .power-rail {
@@ -107,14 +128,17 @@
     p, li { color: var(--muted); margin-bottom: 6px; font-size: 9.5pt; }
     strong { color: var(--text); }
     .cover {
-      min-height: 268mm;
+      width: 210mm;
+      height: 297mm;
+      min-height: 297mm;
       display: flex;
       flex-direction: column;
       justify-content: center;
       align-items: center;
       text-align: center;
-      background: radial-gradient(ellipse at 50% 20%, #064e3b 0%, #020617 55%);
+      background: radial-gradient(ellipse at 50% 20%, #064e3b 0%, #020617 70%) !important;
       page-break-after: always;
+      break-after: page;
     }
     .cover .logo-mark {
       font-family: var(--mono);
@@ -185,8 +209,15 @@
     .timeline-item strong { color: var(--emerald); font-family: var(--mono); font-size: 8.5pt; }
     ol, ul { padding-left: 18px; margin: 6px 0; }
     @media print {
-      body { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-      .page { min-height: auto; }
+      html, body, .page, .cover {
+        -webkit-print-color-adjust: exact !important;
+        print-color-adjust: exact !important;
+        background-color: #020617 !important;
+      }
+      .page, .cover {
+        width: 210mm;
+        height: 297mm;
+      }
     }
   </style>
 </head>
