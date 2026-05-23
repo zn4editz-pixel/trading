@@ -3,6 +3,7 @@ import React, { useState, useRef, useEffect } from 'react';
 import { useMarketData } from '@/lib/MarketDataContext';
 import { NIFTY_TICKERS, INTERNATIONAL_TICKERS } from '@/lib/marketConfig';
 import { TerminalIcon } from '@/components/icons/TerminalIcons';
+import ClientOnly from '@/components/ClientOnly';
 
 export default function LiveMarketPrices() {
   const { stocks, connectionStatus, market, lastFetchAt, feedPulse, pricesStreaming } = useMarketData();
@@ -164,7 +165,9 @@ export default function LiveMarketPrices() {
       <div className="flex items-center justify-between text-[8px] text-slate-600 font-mono border-t border-slate-800/50 pt-3">
         <span>
           {market.statusMessage}
-          {lastFetchAt ? ` · poll #${feedPulse} · ${Math.max(0, Math.round((Date.now() - lastFetchAt) / 1000))}s ago` : ''}
+          <ClientOnly>
+            {lastFetchAt ? ` · poll #${feedPulse} · ${Math.max(0, Math.round((Date.now() - lastFetchAt) / 1000))}s ago` : ''}
+          </ClientOnly>
         </span>
         <span className="flex items-center gap-1">
           <span className={`h-1.5 w-1.5 rounded-full ${connected ? 'bg-emerald-500 animate-pulse' : 'bg-red-500'}`} />

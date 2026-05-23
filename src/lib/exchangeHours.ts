@@ -94,6 +94,18 @@ export interface MarketSummary {
   liveExpected: boolean;
 }
 
+/** Stable SSR/hydration placeholder — no live clock strings. */
+export const STATIC_MARKET_PLACEHOLDER: MarketSummary = {
+  nse: { id: 'NSE', open: false, session: 'CLOSED', label: 'NSE', localTime: '--:--', extendedActive: false },
+  us: { id: 'US', open: false, session: 'CLOSED', label: 'US', localTime: '--:--', extendedActive: false },
+  anyOpen: false,
+  priceTicksExpected: false,
+  feedLive: true,
+  phase: 'OFF_HOURS',
+  statusMessage: 'Loading market status…',
+  liveExpected: false,
+};
+
 function exchangeForYahooSymbol(sym: string): ExchangeId {
   if (sym.endsWith('.NS') || sym === '^NSEI' || sym === '^BSESN') return 'NSE';
   return 'US';

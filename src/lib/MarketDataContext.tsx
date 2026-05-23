@@ -3,7 +3,7 @@ import React, { createContext, useContext, useState, useEffect, useRef, useCallb
 import { type OHLC } from '@/lib/technicalAnalysis';
 import { NIFTY_TICKERS, INTERNATIONAL_TICKERS, yahooToTicker, INDEX_NAMES, tickerToYahoo } from '@/lib/marketConfig';
 import type { MarketSummary } from '@/lib/exchangeHours';
-import { getMarketSummary } from '@/lib/exchangeHours';
+import { getMarketSummary, STATIC_MARKET_PLACEHOLDER } from '@/lib/exchangeHours';
 import { isSymbolFrozen } from '@/lib/exchangeHours';
 
 const PRICE_EPS_RATIO = 0.00005;
@@ -67,12 +67,10 @@ interface MarketContextValue {
   feedPulse: number;
 }
 
-const defaultMarket = getMarketSummary();
-
 const MarketContext = createContext<MarketContextValue>({
   stocks: {}, indices: {}, getStock: () => undefined, getIndex: () => undefined,
   getHistory: () => undefined, getSessionHL: () => undefined, isLive: false, pricesStreaming: false,
-  connectionStatus: 'disconnected', historyLoading: true, market: defaultMarket,
+  connectionStatus: 'disconnected', historyLoading: true, market: STATIC_MARKET_PLACEHOLDER,
   lastFetchAt: 0, dataVersion: 0, priceChangeCount: 0, feedPulse: 0,
 });
 
@@ -92,7 +90,11 @@ export function MarketDataProvider({ children }: { children: React.ReactNode }) 
   const [connectionStatus, setConnectionStatus] = useState<ConnectionStatus>('disconnected');
   const [historyCache, setHistoryCache] = useState<Record<string, OHLC[]>>({});
   const [historyLoading, setHistoryLoading] = useState(true);
-  const [market, setMarket] = useState<MarketSummary>(defaultMarket);
+  const [market, setMarket] = useState<MarketSummary>(STATIC_MARKET_PLACEHOLDER);
+
+  useEffect(() => {
+    setMarket(getMarketSummary());
+  }, []);
   const [lastFetchAt, setLastFetchAt] = useState(0);
   const [dataVersion, setDataVersion] = useState(0);
   const [priceChangeCount, setPriceChangeCount] = useState(0);

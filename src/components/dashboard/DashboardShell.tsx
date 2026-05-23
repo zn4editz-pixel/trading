@@ -92,7 +92,7 @@ function SidebarFallback({ collapsed }: { collapsed: boolean }) {
         {NAV_ITEMS.map(item => (
           <div key={item.key}
             className={`w-full text-slate-500 rounded-lg ${collapsed ? 'px-2 py-2 text-center' : 'px-3 py-2 text-sm'}`}>
-            {collapsed ? item.icon : item.label}
+            {collapsed ? <TerminalIcon name={item.icon} size={14} className="text-slate-500 mx-auto" /> : item.label}
           </div>
         ))}
       </nav>
@@ -117,7 +117,7 @@ export default function DashboardShell({ children }: { children: React.ReactNode
         <button onClick={() => setSidebarCollapsed(c => !c)}
           className="fixed bottom-4 left-4 z-50 lg:hidden bg-slate-900 border border-slate-700 rounded-xl p-2.5 shadow-2xl hover:bg-slate-800 transition-colors"
           aria-label="Toggle sidebar">
-          <span className="text-sm">{sidebarCollapsed ? '☰' : '✕'}</span>
+          <span className="text-[10px] font-mono font-bold">{sidebarCollapsed ? 'MENU' : 'CLOSE'}</span>
         </button>
 
         <aside className={`transition-all duration-300 border-r border-slate-800 bg-slate-900/30 flex flex-col shrink-0 overflow-hidden ${
