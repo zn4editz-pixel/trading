@@ -2,6 +2,13 @@
 
 Real-time market dashboard with Yahoo Finance quotes, SSE streaming, AI technical analysis, news feed, and optional Groq/OpenAI LLM explanations.
 
+## Trading guide (PDF)
+
+How to use predictions before you invest — with diagrams and position-size formulas:
+
+- **PDF:** [docs/QUANTUM_ALPHA_TRADING_GUIDE.pdf](docs/QUANTUM_ALPHA_TRADING_GUIDE.pdf)
+- **HTML (printable):** [docs/QUANTUM_ALPHA_TRADING_GUIDE.html](docs/QUANTUM_ALPHA_TRADING_GUIDE.html)
+
 ## Quick start (local)
 
 1. **Install dependencies**
