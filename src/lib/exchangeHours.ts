@@ -52,7 +52,7 @@ export function getExchangeStatus(id: ExchangeId, now = new Date()): ExchangeSta
     if (mins > openEnd && mins < 17 * 60) {
       return { id, open: false, session: 'POST', label: 'NSE post-close', localTime, extendedActive: true };
     }
-    return { id, open: false, session: 'CLOSED', label: 'NSE off-hours', localTime, extendedActive: true };
+    return { id, open: false, session: 'CLOSED', label: 'NSE closed', localTime, extendedActive: false };
   }
 
   const { day, hour, minute } = partsInTimeZone('America/New_York', now);
@@ -75,7 +75,7 @@ export function getExchangeStatus(id: ExchangeId, now = new Date()): ExchangeSta
   if (mins >= openEnd && mins < postEnd) {
     return { id, open: false, session: 'POST', label: 'US after-hours', localTime, extendedActive: true };
   }
-  return { id, open: false, session: 'CLOSED', label: 'US off-hours', localTime, extendedActive: true };
+  return { id, open: false, session: 'CLOSED', label: 'US closed', localTime, extendedActive: false };
 }
 
 export type MarketPhase = 'REGULAR' | 'EXTENDED' | 'OFF_HOURS' | 'WEEKEND';
@@ -94,13 +94,25 @@ export interface MarketSummary {
   liveExpected: boolean;
 }
 
+function exchangeForYahooSymbol(sym: string): ExchangeId {
+  if (sym.endsWith('.NS') || sym === '^NSEI' || sym === '^BSESN') return 'NSE';
+  return 'US';
+}
+
+/** No new trades expected — keep one stable last-close price (no intraday overlay). */
+export function isSymbolFrozen(sym: string, market: MarketSummary): boolean {
+  const status = exchangeForYahooSymbol(sym) === 'NSE' ? market.nse : market.us;
+  if (status.open) return false;
+  if (status.session === 'PRE' || status.session === 'POST') return false;
+  return true;
+}
+
 export function getMarketSummary(now = new Date()): MarketSummary {
   const nse = getExchangeStatus('NSE', now);
   const us = getExchangeStatus('US', now);
   const anyOpen = nse.open || us.open;
   const isWeekend = nse.session === 'CLOSED' && nse.label.includes('weekend')
     || us.session === 'CLOSED' && us.label.includes('weekend');
-  const extended = nse.extendedActive || us.extendedActive;
   const inPrePost = nse.session === 'PRE' || nse.session === 'POST' || us.session === 'PRE' || us.session === 'POST';
 
   let phase: MarketPhase;
@@ -109,7 +121,8 @@ export function getMarketSummary(now = new Date()): MarketSummary {
   else if (inPrePost) phase = 'EXTENDED';
   else phase = 'OFF_HOURS';
 
-  const priceTicksExpected = anyOpen || extended || inPrePost;
+  /** True only when at least one exchange can print new trades (regular or pre/post). */
+  const priceTicksExpected = anyOpen || inPrePost;
 
   let statusMessage: string;
   if (anyOpen) {
@@ -121,9 +134,9 @@ export function getMarketSummary(now = new Date()): MarketSummary {
   } else if (inPrePost) {
     statusMessage = 'LIVE — Pre/post-market: using extended-hours prices from Yahoo (updates when trades print)';
   } else if (isWeekend) {
-    statusMessage = 'LIVE FEED — Weekend: refreshing every 1s; prices update when Yahoo publishes new trade data (often last close)';
+    statusMessage = 'MARKET CLOSED (weekend) — showing last official close from Yahoo; prices stay fixed until exchanges reopen';
   } else {
-    statusMessage = 'LIVE FEED — Off-hours: polling Yahoo + 1m last trade; prices update on pre/post-market or new prints';
+    statusMessage = 'MARKET CLOSED — showing last close; no fake ticks until pre-market or next session';
   }
 
   return {

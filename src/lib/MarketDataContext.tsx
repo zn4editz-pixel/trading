@@ -1,9 +1,17 @@
 'use client';
 import React, { createContext, useContext, useState, useEffect, useRef, useCallback } from 'react';
 import { type OHLC } from '@/lib/technicalAnalysis';
-import { NIFTY_TICKERS, INTERNATIONAL_TICKERS, yahooToTicker, INDEX_NAMES } from '@/lib/marketConfig';
+import { NIFTY_TICKERS, INTERNATIONAL_TICKERS, yahooToTicker, INDEX_NAMES, tickerToYahoo } from '@/lib/marketConfig';
 import type { MarketSummary } from '@/lib/exchangeHours';
 import { getMarketSummary } from '@/lib/exchangeHours';
+import { isSymbolFrozen } from '@/lib/exchangeHours';
+
+const PRICE_EPS_RATIO = 0.00005;
+
+function priceMoved(a: number, b: number): boolean {
+  if (a <= 0 || b <= 0) return a !== b;
+  return Math.abs(a - b) / a > PRICE_EPS_RATIO;
+}
 
 export interface QuoteData {
   price: number; change: number; changePercent: number; high: number; low: number;
@@ -18,6 +26,7 @@ interface QuoteResponse {
   open?: number; prevClose?: number; volume?: number; bid?: number; ask?: number;
   marketCap?: number; pe?: number; dividendYield?: number; name?: string;
   priceSource?: string;
+  frozen?: boolean;
 }
 
 interface ApiQuotesPayload {
@@ -46,6 +55,8 @@ interface MarketContextValue {
   getHistory: (ticker: string) => OHLC[] | undefined;
   getSessionHL: (ticker: string) => { high: number; low: number } | undefined;
   isLive: boolean;
+  /** True when exchanges can print new trades (not weekend/off-hours freeze). */
+  pricesStreaming: boolean;
   connectionStatus: ConnectionStatus;
   historyLoading: boolean;
   market: MarketSummary;
@@ -60,7 +71,7 @@ const defaultMarket = getMarketSummary();
 
 const MarketContext = createContext<MarketContextValue>({
   stocks: {}, indices: {}, getStock: () => undefined, getIndex: () => undefined,
-  getHistory: () => undefined, getSessionHL: () => undefined, isLive: false,
+  getHistory: () => undefined, getSessionHL: () => undefined, isLive: false, pricesStreaming: false,
   connectionStatus: 'disconnected', historyLoading: true, market: defaultMarket,
   lastFetchAt: 0, dataVersion: 0, priceChangeCount: 0, feedPulse: 0,
 });
@@ -77,6 +88,7 @@ export function MarketDataProvider({ children }: { children: React.ReactNode }) 
   const [stocks, setStocks] = useState<Record<string, QuoteData>>({});
   const [indices, setIndices] = useState<Record<string, QuoteData>>({});
   const [isLive, setIsLive] = useState(false);
+  const [pricesStreaming, setPricesStreaming] = useState(false);
   const [connectionStatus, setConnectionStatus] = useState<ConnectionStatus>('disconnected');
   const [historyCache, setHistoryCache] = useState<Record<string, OHLC[]>>({});
   const [historyLoading, setHistoryLoading] = useState(true);
@@ -134,6 +146,7 @@ export function MarketDataProvider({ children }: { children: React.ReactNode }) 
     const newStocks: Record<string, QuoteData> = {};
     const newIndices: Record<string, QuoteData> = {};
     const today = new Date().toISOString().split('T')[0];
+    const mktEarly = data.market || getMarketSummary();
     let changes = 0;
 
     for (const [yahooSym, info] of Object.entries(data.stocks || {})) {
@@ -145,36 +158,57 @@ export function MarketDataProvider({ children }: { children: React.ReactNode }) 
       const effectivePrice = info.price > 0 ? info.price : (prevClose > 0 ? prevClose : 0);
       if (effectivePrice <= 0) continue;
 
+      const frozen = info.frozen ?? isSymbolFrozen(yahooSym, mktEarly);
       const prev = prevPrices.current[ticker];
-      if (prev !== undefined && prev !== effectivePrice) changes++;
+      if (prev !== undefined && priceMoved(prev, effectivePrice)) changes++;
+      if (frozen && prev !== undefined && !priceMoved(prev, effectivePrice)) {
+        continue;
+      }
 
-      const apiHigh = info.high || effectivePrice;
-      const apiLow = info.low || effectivePrice;
+      const apiHigh = info.high ?? effectivePrice;
+      const apiLow = info.low ?? effectivePrice;
+      const changeVal = info.change ?? 0;
+      const changePctVal = info.changePercent ?? 0;
       newStocks[ticker] = {
-        price: effectivePrice, change: info.change || 0, changePercent: info.changePercent || 0,
-        high: Math.max(sessionHL.current[ticker]?.high || 0, apiHigh, effectivePrice),
-        low: sessionHL.current[ticker]?.low ? Math.min(sessionHL.current[ticker].low, apiLow, effectivePrice) : Math.min(apiLow, effectivePrice),
-        open: info.open || effectivePrice, prevClose: prevClose,
-        volume: info.volume || 0, bid: info.bid || effectivePrice, ask: info.ask || effectivePrice,
-        marketCap: info.marketCap, pe: info.pe, dividendYield: info.dividendYield,
-        name: info.name || ticker, timestamp: serverTs, priceSource: info.priceSource,
+        price: effectivePrice,
+        change: changeVal,
+        changePercent: changePctVal,
+        high: frozen ? apiHigh : Math.max(sessionHL.current[ticker]?.high || 0, apiHigh, effectivePrice),
+        low: frozen ? apiLow : (sessionHL.current[ticker]?.low
+          ? Math.min(sessionHL.current[ticker].low, apiLow, effectivePrice)
+          : Math.min(apiLow, effectivePrice)),
+        open: info.open ?? effectivePrice,
+        prevClose,
+        volume: info.volume ?? 0,
+        bid: info.bid && info.bid > 0 ? info.bid : 0,
+        ask: info.ask && info.ask > 0 ? info.ask : 0,
+        marketCap: info.marketCap,
+        pe: info.pe,
+        dividendYield: info.dividendYield,
+        name: info.name || ticker,
+        timestamp: serverTs,
+        priceSource: info.priceSource,
       };
       prevPrices.current[ticker] = effectivePrice;
       if (effectivePrice > 0) lastReal.current[ticker] = { price: effectivePrice, prevClose };
 
-      if (!sessionHL.current[ticker] || sessionHL.current[ticker].day !== today) {
-        sessionHL.current[ticker] = { high: newStocks[ticker].high, low: newStocks[ticker].low, open: newStocks[ticker].open, day: today };
-      } else {
-        sessionHL.current[ticker].high = Math.max(sessionHL.current[ticker].high, newStocks[ticker].high, effectivePrice);
-        sessionHL.current[ticker].low = Math.min(sessionHL.current[ticker].low, newStocks[ticker].low, effectivePrice);
+      if (!frozen) {
+        if (!sessionHL.current[ticker] || sessionHL.current[ticker].day !== today) {
+          sessionHL.current[ticker] = { high: newStocks[ticker].high, low: newStocks[ticker].low, open: newStocks[ticker].open, day: today };
+        } else {
+          sessionHL.current[ticker].high = Math.max(sessionHL.current[ticker].high, newStocks[ticker].high, effectivePrice);
+          sessionHL.current[ticker].low = Math.min(sessionHL.current[ticker].low, newStocks[ticker].low, effectivePrice);
+        }
       }
     }
 
     for (const [yahooSym, info] of Object.entries(data.indices || {})) {
       if (!info || typeof info.price !== 'number' || info.price <= 0) continue;
       const key = yahooSym;
+      const frozenIdx = info.frozen ?? isSymbolFrozen(yahooSym, mktEarly);
       const prev = prevPrices.current[key];
-      if (prev !== undefined && prev !== info.price) changes++;
+      if (prev !== undefined && priceMoved(prev, info.price)) changes++;
+      if (frozenIdx && prev !== undefined && !priceMoved(prev, info.price)) continue;
       newIndices[key] = {
         price: info.price, change: info.change || 0, changePercent: info.changePercent || 0,
         high: info.high || info.price, low: info.low || info.price,
@@ -201,15 +235,42 @@ export function MarketDataProvider({ children }: { children: React.ReactNode }) 
       }
     }
 
-    if (Object.keys(newStocks).length > 0) setStocks(newStocks);
-    if (Object.keys(newIndices).length > 0) setIndices(newIndices);
-    if (data.market) setMarket(data.market);
-    else setMarket(getMarketSummary());
+    const mkt = data.market || getMarketSummary();
+    if (Object.keys(newStocks).length > 0) {
+      setStocks(prev => {
+        const merged = { ...prev };
+        for (const [ticker, row] of Object.entries(newStocks)) {
+          const prevRow = merged[ticker];
+          if (prevRow && row.priceSource === 'sticky-cache') {
+            merged[ticker] = { ...prevRow, timestamp: row.timestamp };
+            continue;
+          }
+          const ySym = tickerToYahoo(ticker);
+          const rowFrozen = isSymbolFrozen(ySym, mkt);
+          if (prevRow && rowFrozen && !priceMoved(prevRow.price, row.price)) {
+            continue;
+          }
+          if (prevRow && prevRow.price === row.price && prevRow.change === row.change) {
+            merged[ticker] = { ...prevRow, timestamp: row.timestamp, priceSource: row.priceSource };
+            continue;
+          }
+          merged[ticker] = row;
+        }
+        return merged;
+      });
+    }
+    if (Object.keys(newIndices).length > 0) {
+      setIndices(prev => ({ ...prev, ...newIndices }));
+    }
+    setMarket(mkt);
 
     setLastFetchAt(serverTs);
-    setDataVersion(v => v + 1);
     setFeedPulse(p => p + 1);
-    if (changes > 0) setPriceChangeCount(c => c + changes);
+    if (changes > 0) {
+      setDataVersion(v => v + 1);
+      setPriceChangeCount(c => c + changes);
+    }
+    setPricesStreaming(mkt.priceTicksExpected);
     setIsLive(true);
     setConnectionStatus('live');
     failCount.current = 0;
@@ -294,7 +355,7 @@ export function MarketDataProvider({ children }: { children: React.ReactNode }) 
   return (
     <MarketContext.Provider value={{
       stocks, indices, getStock, getIndex, getHistory, getSessionHL,
-      isLive, connectionStatus, historyLoading, market, lastFetchAt, dataVersion, priceChangeCount, feedPulse,
+      isLive, pricesStreaming, connectionStatus, historyLoading, market, lastFetchAt, dataVersion, priceChangeCount, feedPulse,
     }}>
       {children}
     </MarketContext.Provider>

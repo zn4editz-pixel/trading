@@ -4,14 +4,9 @@ import { useMarketData } from '@/lib/MarketDataContext';
 import { NIFTY_TICKERS, INTERNATIONAL_TICKERS } from '@/lib/marketConfig';
 
 export default function LiveMarketPrices() {
-  const { stocks, connectionStatus, market, lastFetchAt, feedPulse, dataVersion } = useMarketData();
+  const { stocks, connectionStatus, market, lastFetchAt, feedPulse, pricesStreaming } = useMarketData();
   const connected = connectionStatus !== 'disconnected';
   const flashRef = useRef<Record<string, number>>({});
-  const [, setFlashTick] = useState(0);
-
-  useEffect(() => {
-    setFlashTick(t => t + 1);
-  }, [dataVersion]);
   const [filterMarket, setFilterMarket] = useState<'ALL' | 'INDIAN' | 'INTERNATIONAL'>('ALL');
   const [sortBy, setSortBy] = useState<'changePercent' | 'volume' | 'price'>('changePercent');
 
@@ -40,9 +35,13 @@ export default function LiveMarketPrices() {
     <div className="space-y-5">
       <div className="flex items-center justify-between flex-wrap gap-3">
         <div>
-          <h2 className="text-lg font-bold text-white font-mono tracking-tight">💹 Live Market Prices — Real-Time Feed</h2>
+          <h2 className="text-lg font-bold text-white font-mono tracking-tight">
+            💹 Market Prices {pricesStreaming ? '— Live' : '— Last Close'}
+          </h2>
           <p className="text-[9px] text-slate-500 font-mono">
-            Yahoo Finance · live feed every 1s (quotes + 1m last trade, incl. pre/post-market)
+            Yahoo Finance · {pricesStreaming
+              ? 'updates when trades print (regular / pre / post session)'
+              : 'market closed — prices locked to official last close (no fake flicker)'}
             {connectionStatus === 'disconnected' && <span className="text-red-400 ml-2">⚠️ No connection</span>}
           </p>
         </div>
@@ -64,8 +63,11 @@ export default function LiveMarketPrices() {
             <option value="price">Sort: Price</option>
           </select>
           <span className="text-[8px] text-slate-600 font-mono flex items-center gap-1 bg-slate-950 px-2 py-1 rounded-full border border-slate-800">
-            <span className={`h-1.5 w-1.5 rounded-full ${connectionStatus === 'disconnected' ? 'bg-red-500' : 'bg-emerald-500 animate-pulse'}`} />
-            {count} stocks · {connected ? `LIVE #${feedPulse}` : 'OFFLINE'}
+            <span className={`h-1.5 w-1.5 rounded-full ${
+              connectionStatus === 'disconnected' ? 'bg-red-500'
+                : pricesStreaming ? 'bg-emerald-500 animate-pulse' : 'bg-amber-500'
+            }`} />
+            {count} stocks · {connected ? (pricesStreaming ? `LIVE #${feedPulse}` : `CLOSED · sync #${feedPulse}`) : 'OFFLINE'}
           </span>
         </div>
       </div>
@@ -107,7 +109,7 @@ export default function LiveMarketPrices() {
             const posFromLow = ((s.price - s.low) / dayRange) * 100;
             const currency = mkt === 'INDIAN' ? '₹' : '$';
             const prev = flashRef.current[ticker];
-            const priceChanged = prev !== undefined && prev !== s.price;
+            const priceChanged = pricesStreaming && prev !== undefined && prev !== s.price;
             flashRef.current[ticker] = s.price;
             return (
               <div key={ticker} className={`grid grid-cols-6 sm:grid-cols-10 lg:grid-cols-12 gap-1 sm:gap-2 px-2 sm:px-4 py-2 sm:py-2.5 text-[8px] sm:text-[10px] font-mono items-center hover:bg-slate-800/20 border-b border-slate-800/20 ${
@@ -125,8 +127,8 @@ export default function LiveMarketPrices() {
                 <div className={`col-span-1 text-right font-bold price-change ${s.changePercent >= 0 ? 'text-emerald-400' : 'text-red-400'}`}>
                   {s.changePercent >= 0 ? '+' : ''}{s.changePercent.toFixed(2)}%
                 </div>
-                <div className="col-span-1 text-right text-slate-500 hidden lg:block">{currency}{s.bid.toFixed(2)}</div>
-                <div className="col-span-1 text-right text-slate-500 hidden lg:block">{currency}{s.ask.toFixed(2)}</div>
+                <div className="col-span-1 text-right text-slate-500 hidden lg:block">{s.bid > 0 ? `${currency}${s.bid.toFixed(2)}` : '—'}</div>
+                <div className="col-span-1 text-right text-slate-500 hidden lg:block">{s.ask > 0 ? `${currency}${s.ask.toFixed(2)}` : '—'}</div>
                 <div className="col-span-1 text-right text-slate-500 hidden sm:block">
                   <div className="text-[7px] sm:text-[8px]">{currency}{s.low.toFixed(1)}-{currency}{s.high.toFixed(1)}</div>
                   <div className="w-full bg-slate-800 rounded-full h-1 mt-0.5 hidden sm:block">

@@ -83,7 +83,7 @@ const SmoothTicker = React.memo(function SmoothTicker({ items }: { items: { tick
 function WorkspaceView() {
   const searchParams = useSearchParams();
   const router = useRouter();
-  const { indices, isLive, stocks } = useMarketData();
+  const { indices, isLive, pricesStreaming, stocks, market } = useMarketData();
   const [time, setTime] = useState('');
   const [mounted, setMounted] = useState(false);
   const [isAdmin, setIsAdmin] = useState(false);
@@ -226,8 +226,10 @@ function WorkspaceView() {
             <div className="border border-slate-800 bg-slate-900/20 rounded-xl p-2 sm:p-3">
               <div className="text-[7px] font-mono text-slate-500 uppercase tracking-wider">Status</div>
               <div className="flex items-center gap-1 sm:gap-2 mt-1">
-                <span className={`h-1.5 sm:h-2 w-1.5 sm:w-2 rounded-full ${isLive ? 'bg-emerald-500 animate-pulse' : 'bg-red-500'}`} />
-                <span className="text-[9px] sm:text-[10px] font-mono text-white">{isLive ? 'LIVE DATA' : 'CACHED'}</span>
+                <span className={`h-1.5 sm:h-2 w-1.5 sm:w-2 rounded-full ${isLive ? (pricesStreaming ? 'bg-emerald-500 animate-pulse' : 'bg-amber-500') : 'bg-red-500'}`} />
+                <span className="text-[9px] sm:text-[10px] font-mono text-white">
+                  {!isLive ? 'OFFLINE' : pricesStreaming ? 'LIVE DATA' : 'LAST CLOSE'}
+                </span>
               </div>
             </div>
           </div>
@@ -326,7 +328,11 @@ function WorkspaceView() {
                view === 'prices' ? '💰 Live Market Prices' : '📊 Dashboard'}
             </h1>
             <div className="flex items-center gap-1.5 sm:gap-2 mt-0.5">
-              <span className="text-[7px] sm:text-[9px] text-slate-500 font-mono">Yahoo live feed · 1s (incl. pre/post-market & 1m trades)</span>
+              <span className="text-[7px] sm:text-[9px] text-slate-500 font-mono">
+                {pricesStreaming
+                  ? 'Yahoo Finance · live quote feed (matches Google)'
+                  : market.statusMessage}
+              </span>
               <span className="text-[8px] text-slate-600 font-mono">{time}</span>
             </div>
           </div>
@@ -343,9 +349,9 @@ function WorkspaceView() {
                 </span>
               );
             })() : (
-              <span className={`flex items-center gap-1 text-[7px] sm:text-[8px] font-mono px-1.5 sm:px-2 py-0.5 rounded-full border ${isLive ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20' : 'bg-red-500/10 text-red-400 border-red-500/20'}`}>
-                <span className={`h-1 sm:h-1.5 w-1 sm:w-1.5 rounded-full ${isLive ? 'bg-emerald-500 animate-pulse' : 'bg-red-500'}`} />
-                {isLive ? 'LIVE' : 'CACHED'}
+              <span className={`flex items-center gap-1 text-[7px] sm:text-[8px] font-mono px-1.5 sm:px-2 py-0.5 rounded-full border ${isLive ? (pricesStreaming ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20' : 'bg-amber-500/10 text-amber-400 border-amber-500/20') : 'bg-red-500/10 text-red-400 border-red-500/20'}`}>
+                <span className={`h-1 sm:h-1.5 w-1 sm:w-1.5 rounded-full ${isLive ? (pricesStreaming ? 'bg-emerald-500 animate-pulse' : 'bg-amber-500') : 'bg-red-500'}`} />
+                {!isLive ? 'OFFLINE' : pricesStreaming ? 'LIVE' : 'CLOSED'}
               </span>
             )}
           </div>

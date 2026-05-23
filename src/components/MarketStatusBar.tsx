@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react';
 import { useMarketData } from '@/lib/MarketDataContext';
 
 export default function MarketStatusBar() {
-  const { market, connectionStatus, lastFetchAt, priceChangeCount, feedPulse, stocks } = useMarketData();
+  const { market, connectionStatus, lastFetchAt, priceChangeCount, feedPulse, stocks, pricesStreaming } = useMarketData();
   const [llmOn, setLlmOn] = useState(false);
 
   useEffect(() => {
@@ -28,7 +28,9 @@ export default function MarketStatusBar() {
       <span className={`h-2 w-2 rounded-full shrink-0 ${connected ? 'bg-emerald-500 animate-pulse' : 'bg-red-500'}`} />
       <div className="flex-1 min-w-0">
         <div className="text-[9px] sm:text-[10px] font-mono font-bold flex flex-wrap items-center gap-2">
-          <span className="uppercase tracking-wider text-emerald-300">● Live feed</span>
+          <span className={`uppercase tracking-wider ${pricesStreaming ? 'text-emerald-300' : 'text-amber-300'}`}>
+            ● {pricesStreaming ? 'Live prices' : 'Last close (market closed)'}
+          </span>
           <span className="text-slate-400 font-normal">#{feedPulse}</span>
         </div>
         <div className="text-[7px] sm:text-[8px] font-mono opacity-90 mt-0.5">{market.statusMessage}</div>
