@@ -2,10 +2,11 @@
 import React, { useState, useMemo } from 'react';
 import { useMarketData } from '@/lib/MarketDataContext';
 import { NIFTY_TICKERS, INTERNATIONAL_TICKERS } from '@/lib/marketConfig';
+import { getFeedStatusDisplay } from '@/lib/feedStatus';
 
 export default function StockMarketList() {
-  const { stocks, connectionStatus } = useMarketData();
-  const isLive = connectionStatus !== 'disconnected';
+  const { stocks, connectionStatus, pricesStreaming } = useMarketData();
+  const feed = getFeedStatusDisplay(connectionStatus, pricesStreaming);
   const [search, setSearch] = useState('');
   const [sortBy, setSortBy] = useState<'ticker' | 'changePercent' | 'price'>('changePercent');
 
@@ -95,7 +96,7 @@ export default function StockMarketList() {
             <span className="text-[9px] text-slate-500 font-mono bg-slate-950 px-2 py-0.5 rounded-full border border-slate-800">{indianEntries.length} stocks</span>
           </div>
           <span className="text-[8px] text-slate-600 font-mono flex items-center gap-1">
-            <span className={`h-1.5 w-1.5 rounded-full ${connectionStatus === 'disconnected' ? 'bg-red-500' : 'bg-emerald-500 animate-pulse'}`} /> {connectionStatus === 'disconnected' ? 'OFFLINE' : 'LIVE'}
+            <span className={`h-1.5 w-1.5 rounded-full ${feed.dotClass}`} /> {feed.label}
           </span>
         </div>
         <div className="bg-slate-950/40 rounded-xl p-1 sm:p-2">
@@ -133,7 +134,7 @@ export default function StockMarketList() {
             <span className="text-[9px] text-slate-500 font-mono bg-slate-950 px-2 py-0.5 rounded-full border border-slate-800">{intlEntries.length} stocks</span>
           </div>
           <span className="text-[8px] text-slate-600 font-mono flex items-center gap-1">
-            <span className={`h-1.5 w-1.5 rounded-full ${connectionStatus === 'disconnected' ? 'bg-red-500' : 'bg-emerald-500 animate-pulse'}`} /> {connectionStatus === 'disconnected' ? 'OFFLINE' : 'LIVE'}
+            <span className={`h-1.5 w-1.5 rounded-full ${feed.dotClass}`} /> {feed.label}
           </span>
         </div>
         <div className="bg-slate-950/40 rounded-xl p-1 sm:p-2">

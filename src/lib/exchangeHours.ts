@@ -127,10 +127,10 @@ export function getMarketSummary(now = new Date()): MarketSummary {
   let statusMessage: string;
   if (anyOpen) {
     statusMessage = nse.open && us.open
-      ? 'LIVE — NSE + US regular sessions (real-time Yahoo quotes + 1m trades)'
+      ? 'LIVE — NSE + US regular sessions (Yahoo quote feed, same source as Google Finance)'
       : nse.open
-        ? 'LIVE — NSE regular session'
-        : 'LIVE — US regular session';
+        ? 'LIVE — NSE regular session (Yahoo quote feed)'
+        : 'LIVE — US regular session (Yahoo quote feed)';
   } else if (inPrePost) {
     statusMessage = 'LIVE — Pre/post-market: using extended-hours prices from Yahoo (updates when trades print)';
   } else if (isWeekend) {

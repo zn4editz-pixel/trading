@@ -1,9 +1,6 @@
 import './globals.css';
-import { Inter } from 'next/font/google';
 import AppInit from '@/components/AppInit';
 import ErrorBoundary from '@/components/ErrorBoundary';
-
-const inter = Inter({ subsets: ['latin'] });
 
 export const metadata = {
   title: {
@@ -29,7 +26,7 @@ export const viewport = {
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     <html lang="en" className="dark bg-slate-950 text-slate-50">
-      <body className={inter.className}>
+      <body className="font-sans antialiased">
         <ErrorBoundary>
           <AppInit>{children}</AppInit>
         </ErrorBoundary>

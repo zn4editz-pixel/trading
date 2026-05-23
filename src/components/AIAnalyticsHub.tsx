@@ -9,6 +9,7 @@ import { runAILearningOnResolved, getAILearningReport, getAIIndicatorWeights, ge
 import { getAdaptiveConfidence, buildAISnapshot } from '@/lib/ai';
 import { getCurrentShock } from '@/lib/macroInterruptHandler';
 import { applyServerMacroShock } from '@/lib/macroSync';
+import { getFeedStatusDisplay } from '@/lib/feedStatus';
 
 interface NewsItem { id: string; timestamp: string; source: string; region: string; headline: string; sentiment: string; impactScore: number; }
 
@@ -111,7 +112,8 @@ function isShortHorizon(timeframe: string): boolean {
 }
 
 export default function AIAnalyticsHub({ marketMode }: { marketMode: 'INDIAN' | 'INTERNATIONAL' }) {
-  const { stocks, indices, connectionStatus, getHistory, getSessionHL, historyLoading } = useMarketData();
+  const { stocks, indices, connectionStatus, pricesStreaming, getHistory, getSessionHL, historyLoading } = useMarketData();
+  const feed = getFeedStatusDisplay(connectionStatus, pricesStreaming);
   const [activeModule, setActiveModule] = useState<'NEWS' | 'PREDICTIONS' | 'TRACK' | 'GEMS' | 'SIGNALS' | 'SESSION' | 'DAILY' | 'LEARNING' | 'STRATEGIES'>('PREDICTIONS');
   const [horizonFilter, setHorizonFilter] = useState<'SHORT' | 'LONG'>('SHORT');
   const [newsFeed, setNewsFeed] = useState<NewsItem[]>([]);
@@ -701,7 +703,7 @@ export default function AIAnalyticsHub({ marketMode }: { marketMode: 'INDIAN' | 
       {/* Header */}
       <div className="flex flex-wrap items-center justify-between border-b border-slate-800 pb-4 gap-3">
         <div className="flex items-center gap-3">
-          <div className={`h-2.5 w-2.5 rounded-full ${connectionStatus === 'disconnected' ? 'bg-red-500' : 'bg-emerald-500 animate-pulse-glow'}`} />
+          <div className={`h-2.5 w-2.5 rounded-full ${feed.dotClass} ${pricesStreaming ? 'animate-pulse-glow' : ''}`} />
           <h2 className="text-base font-bold text-white tracking-tight font-mono flex items-center gap-2">
             AI_QUANT_ENGINE
             <span className="text-[8px] font-mono text-emerald-500 bg-emerald-950/30 border border-emerald-900/40 px-1.5 py-0.5 rounded">TA v3.0</span>
@@ -755,9 +757,9 @@ export default function AIAnalyticsHub({ marketMode }: { marketMode: 'INDIAN' | 
             <span className="text-[9px] uppercase font-bold text-slate-500 tracking-widest font-mono">
               📡 AI Market Feed — AI-Generated News Analysis
             </span>
-            <span className={`flex items-center gap-1.5 text-[9px] font-mono px-2 py-0.5 border rounded-full ${connectionStatus === 'disconnected' ? 'text-red-400 bg-red-950/30 border-red-900/50' : 'text-emerald-400 bg-emerald-950/30 border-emerald-900/50'}`}>
-              <span className={`h-1.5 w-1.5 rounded-full ${connectionStatus === 'disconnected' ? 'bg-red-500' : 'bg-emerald-500 animate-pulse'}`} />
-              {connectionStatus === 'disconnected' ? 'OFFLINE' : 'LIVE'}
+            <span className={`flex items-center gap-1.5 text-[9px] font-mono px-2 py-0.5 border rounded-full ${feed.badgeClass}`}>
+              <span className={`h-1.5 w-1.5 rounded-full ${feed.dotClass}`} />
+              {feed.label}
             </span>
           </div>
           <div className="space-y-2 max-h-[420px] overflow-y-auto pr-1 custom-scrollbar">

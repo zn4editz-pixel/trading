@@ -121,7 +121,14 @@ export function detectFakeBreakout(candles: OHLC[], lookbackPeriods = 20): FakeB
   return { isFake: prob > 50, probability: Math.min(95, prob), direction, reasons, keyLevel: direction === 'BULLISH' ? resistance : support };
 }
 
-function getVolumeRatio(_candles: OHLC[]): number { return 0.8 + Math.random() * 0.6; }
+function getVolumeRatio(candles: OHLC[]): number {
+  if (candles.length < 5) return 1;
+  const vols = candles.slice(-20).map(c => c.volume).filter(v => v > 0);
+  if (vols.length < 3) return 1;
+  const avg = vols.reduce((a, b) => a + b, 0) / vols.length;
+  const last = vols[vols.length - 1];
+  return avg > 0 ? last / avg : 1;
+}
 
 export interface MomentumExhaustion {
   isExhausted: boolean;

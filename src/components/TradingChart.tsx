@@ -65,7 +65,7 @@ export default function TradingChart() {
   const supportLineRef = useRef<ISeriesApi<'Line'> | null>(null);
   const resistanceLineRef = useRef<ISeriesApi<'Line'> | null>(null);
 
-  const { getHistory, stocks, indices, connectionStatus } = useMarketData();
+  const { getHistory, stocks, indices, connectionStatus, pricesStreaming } = useMarketData();
   const [selectedTicker, setSelectedTicker] = useState('^NSEI');
   const [searchQuery, setSearchQuery] = useState('');
   const [showSearch, setShowSearch] = useState(false);
@@ -427,9 +427,21 @@ export default function TradingChart() {
               {ta.rsi > 60 ? 'Bullish' : ta.rsi < 40 ? 'Bearish' : 'Neutral'} ({ta.rsi.toFixed(0)})
             </span>
           )}
-          <div className={`flex items-center gap-1.5 text-[8px] font-mono px-2 py-0.5 rounded-full border ${Date.now() - lastUpdated < 15000 ? 'text-emerald-400 bg-emerald-950/30 border-emerald-900/50' : 'text-slate-500 bg-slate-950/30 border-slate-800'}`}>
-            <span className={`h-1.5 w-1.5 rounded-full ${Date.now() - lastUpdated < 15000 ? 'bg-emerald-500 animate-pulse' : connectionStatus === 'live' ? 'bg-emerald-500' : 'bg-slate-600'}`} />
-            {Date.now() - lastUpdated < 5000 ? '◉ LIVE' : Date.now() - lastUpdated < 15000 ? 'RT' : Date.now() - lastUpdated < 60000 ? 'LIVE' : connectionStatus.toUpperCase()}
+          <div className={`flex items-center gap-1.5 text-[8px] font-mono px-2 py-0.5 rounded-full border ${
+            connectionStatus === 'disconnected' ? 'text-red-400 bg-red-950/30 border-red-900/50'
+              : !pricesStreaming ? 'text-amber-400 bg-amber-950/30 border-amber-900/50'
+              : Date.now() - lastUpdated < 15000 ? 'text-emerald-400 bg-emerald-950/30 border-emerald-900/50'
+              : 'text-slate-500 bg-slate-950/30 border-slate-800'
+          }`}>
+            <span className={`h-1.5 w-1.5 rounded-full ${
+              connectionStatus === 'disconnected' ? 'bg-red-500'
+                : !pricesStreaming ? 'bg-amber-500'
+                : Date.now() - lastUpdated < 15000 ? 'bg-emerald-500 animate-pulse' : 'bg-slate-600'
+            }`} />
+            {connectionStatus === 'disconnected' ? 'OFFLINE'
+              : !pricesStreaming ? 'CLOSED'
+              : Date.now() - lastUpdated < 5000 ? '◉ LIVE'
+              : Date.now() - lastUpdated < 60000 ? 'RT' : 'STALE'}
           </div>
         </div>
       </div>
