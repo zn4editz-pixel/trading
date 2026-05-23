@@ -136,7 +136,7 @@ export default function WeeklyPredictions() {
     <div className="space-y-5 animate-fade-in">
       <div className="flex items-center justify-between">
         <div>
-          <h2 className="text-lg font-bold text-white font-mono tracking-tight">📅 AI Weekly Prediction Engine</h2>
+          <h2 className="text-lg font-bold text-white font-mono tracking-tight">AI Weekly Prediction Engine</h2>
           <p className="text-[9px] text-slate-500 font-mono">Next-week forecasts — Entry, Target, Stop Loss, Reasoning {connectionStatus === 'disconnected' ? '⚠️ No connection — data frozen' : ''}</p>
         </div>
         <div className="flex items-center gap-2 text-[9px] text-slate-600 font-mono">

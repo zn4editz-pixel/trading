@@ -4,7 +4,7 @@
 export const NIFTY_TICKERS = [
   'RELIANCE', 'TCS', 'HDFCBANK', 'INFY', 'ICICIBANK', 'SBIN', 'BHARTIARTL', 'ITC',
   'KOTAKBANK', 'LT', 'WIPRO', 'AXISBANK', 'BAJFINANCE', 'MARUTI', 'TITAN', 'ASIANPAINT',
-  'NTPC', 'POWERGRID', 'ONGC', 'ADANIENT', 'TATASTEEL', 'ZOMATO', 'IRFC', 'CDSL',
+  'NTPC', 'POWERGRID', 'ONGC', 'ADANIENT', 'TATASTEEL', 'ETERNAL', 'IRFC', 'CDSL',
   'HCLTECH', 'SUNPHARMA', 'ULTRACEMCO', 'BAJAJFINSV', 'TRENT', 'ADANIPORTS',
   'COALINDIA', 'IOC', 'BPCL', 'EICHERMOT', 'HEROMOTOCO', 'GRASIM',
   'JSWSTEEL', 'HINDALCO', 'TATAMOTORS', 'M&M', 'TATACONSUM', 'HINDUNILVR',
@@ -65,7 +65,7 @@ export const TICKER_NAMES: Record<string, string> = {
   ONGC: 'Oil & Natural Gas Corp',
   ADANIENT: 'Adani Enterprises Ltd',
   TATASTEEL: 'Tata Steel Ltd',
-  ZOMATO: 'Zomato Ltd',
+  ETERNAL: 'Eternal Ltd (Zomato)',
   IRFC: 'Indian Railway Finance Corp',
   CDSL: 'Central Depository Services',
   HCLTECH: 'HCL Technologies Ltd',

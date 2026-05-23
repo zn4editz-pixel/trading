@@ -10,6 +10,7 @@ import { getAdaptiveConfidence, buildAISnapshot } from '@/lib/ai';
 import { getCurrentShock } from '@/lib/macroInterruptHandler';
 import { applyServerMacroShock } from '@/lib/macroSync';
 import { getFeedStatusDisplay } from '@/lib/feedStatus';
+import { AI_MODULE_TABS, TerminalIcon, type AIModuleKey } from '@/components/icons/TerminalIcons';
 
 interface NewsItem { id: string; timestamp: string; source: string; region: string; headline: string; sentiment: string; impactScore: number; }
 
@@ -114,7 +115,7 @@ function isShortHorizon(timeframe: string): boolean {
 export default function AIAnalyticsHub({ marketMode }: { marketMode: 'INDIAN' | 'INTERNATIONAL' }) {
   const { stocks, indices, connectionStatus, pricesStreaming, getHistory, getSessionHL, historyLoading } = useMarketData();
   const feed = getFeedStatusDisplay(connectionStatus, pricesStreaming);
-  const [activeModule, setActiveModule] = useState<'NEWS' | 'PREDICTIONS' | 'TRACK' | 'GEMS' | 'SIGNALS' | 'SESSION' | 'DAILY' | 'LEARNING' | 'STRATEGIES'>('PREDICTIONS');
+  const [activeModule, setActiveModule] = useState<AIModuleKey>('PREDICTIONS');
   const [horizonFilter, setHorizonFilter] = useState<'SHORT' | 'LONG'>('SHORT');
   const [newsFeed, setNewsFeed] = useState<NewsItem[]>([]);
   const [predictions, setPredictions] = useState<(PredictionScore & { name: string; timeframe: string; probability: number })[]>([]);
@@ -701,11 +702,14 @@ export default function AIAnalyticsHub({ marketMode }: { marketMode: 'INDIAN' | 
     <>
       <div className={`border border-slate-800 bg-slate-900/20 rounded-2xl p-5 backdrop-blur-sm shadow-xl space-y-5 hover:border-slate-700/60 transition-all duration-500 ${macShock?.active ? 'ring-2 ring-red-500/30' : ''}`}>
       {/* Header */}
-      <div className="flex flex-wrap items-center justify-between border-b border-slate-800 pb-4 gap-3">
-        <div className="flex items-center gap-3">
-          <div className={`h-2.5 w-2.5 rounded-full ${feed.dotClass} ${pricesStreaming ? 'animate-pulse-glow' : ''}`} />
-          <h2 className="text-base font-bold text-white tracking-tight font-mono flex items-center gap-2">
-            AI_QUANT_ENGINE
+      <div className="flex flex-col border-b border-slate-800 pb-4 gap-3">
+        <div className="flex items-center gap-3 min-w-0">
+          <div className={`h-2.5 w-2.5 rounded-full shrink-0 ${feed.dotClass} ${pricesStreaming ? 'animate-pulse-glow' : ''}`} />
+          <h2 className="text-base font-bold text-white tracking-tight font-mono flex flex-wrap items-center gap-2 min-w-0">
+            <span className="flex items-center gap-1.5">
+              <TerminalIcon name="cpu" size={18} className="text-emerald-400 shrink-0" />
+              AI_QUANT_ENGINE
+            </span>
             <span className="text-[8px] font-mono text-emerald-500 bg-emerald-950/30 border border-emerald-900/40 px-1.5 py-0.5 rounded">TA v3.0</span>
             {backtestStats.total > 0 && (
               <span className={`text-[8px] font-mono px-1.5 py-0.5 rounded border ${backtestStats.accuracy > 60 ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20' : 'bg-yellow-500/10 text-yellow-400 border-yellow-500/20'}`}>
@@ -715,24 +719,32 @@ export default function AIAnalyticsHub({ marketMode }: { marketMode: 'INDIAN' | 
             {lastUpdated && <span className="text-[7px] text-slate-600 font-mono">↻ {lastUpdated}</span>}
           </h2>
         </div>
-        <div className="flex bg-slate-950 p-1 border border-slate-800 rounded-xl gap-0.5 flex-wrap" role="tablist" aria-label="AI Analytics modules">
-          {([
-            { key: 'DAILY', label: '📅 Daily' },
-            { key: 'SESSION', label: '⏰ Session' },
-            { key: 'NEWS', label: '📰 News' },
-            { key: 'PREDICTIONS', label: '🔮 Predictions' },
-            { key: 'TRACK', label: '📊 Track Record' },
-            { key: 'GEMS', label: '💎 Gems' },
-            { key: 'SIGNALS', label: '🎯 Signals' },
-            { key: 'STRATEGIES', label: '⚡ Strategies' },
-            { key: 'LEARNING', label: '🧠 Learning' },
-          ] as const).map(tab => (
-            <button key={tab.key} onClick={() => setActiveModule(tab.key)}
-              className={`px-3 py-1.5 text-[10px] font-bold rounded-lg transition-all duration-200 ${activeModule === tab.key ? 'bg-slate-800 text-emerald-400 border border-slate-700 font-mono shadow-lg' : 'text-slate-500 hover:text-slate-300 hover:bg-slate-800/30'}`}
-              role="tab" aria-selected={activeModule === tab.key} aria-controls={`panel-${tab.key}`}>
-              {tab.label}
-            </button>
-          ))}
+        <div
+          className="grid grid-cols-3 sm:grid-cols-5 lg:grid-cols-9 gap-1.5 w-full bg-slate-950/80 p-1.5 border border-slate-800 rounded-xl"
+          role="tablist"
+          aria-label="AI Analytics modules"
+        >
+          {AI_MODULE_TABS.map(tab => {
+            const active = activeModule === tab.key;
+            return (
+              <button
+                key={tab.key}
+                type="button"
+                onClick={() => setActiveModule(tab.key)}
+                className={`flex flex-col items-center justify-center gap-1 min-h-[52px] sm:min-h-[44px] px-1 py-2 rounded-lg transition-all duration-200 font-mono ${
+                  active
+                    ? 'bg-slate-800 text-emerald-400 border border-emerald-500/40 shadow-lg shadow-emerald-950/30'
+                    : 'text-slate-500 border border-transparent hover:text-slate-200 hover:bg-slate-800/40'
+                }`}
+                role="tab"
+                aria-selected={active}
+                aria-controls={`panel-${tab.key}`}
+              >
+                <TerminalIcon name={tab.icon} size={18} className={active ? 'text-emerald-400' : 'text-slate-500'} />
+                <span className="text-[8px] sm:text-[9px] font-bold leading-tight text-center">{tab.label}</span>
+              </button>
+            );
+          })}
         </div>
       </div>
 

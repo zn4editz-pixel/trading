@@ -5,14 +5,15 @@ import { MarketDataProvider } from '@/lib/MarketDataContext';
 import MarketStatusBar from '@/components/MarketStatusBar';
 import MacroShockBanner from '@/components/MacroShockBanner';
 import { startSessionMonitor, isSessionValid } from '@/lib/sessionManager';
+import { TerminalIcon, type IconName } from '@/components/icons/TerminalIcons';
 
-const NAV_ITEMS = [
-  { key: 'workspace', label: 'Command Workspace', icon: '🛡️' },
-  { key: 'stocks', label: 'Stock Lists', icon: '📋' },
-  { key: 'predictions', label: 'Weekly Predictions', icon: '📅' },
-  { key: 'trust', label: 'AI Trust Engine', icon: '🔍' },
-  { key: 'prices', label: 'Live Prices', icon: '💹' },
-] as const;
+const NAV_ITEMS: { key: string; label: string; icon: IconName }[] = [
+  { key: 'workspace', label: 'Command Workspace', icon: 'shield' },
+  { key: 'stocks', label: 'Stock Lists', icon: 'list' },
+  { key: 'predictions', label: 'Weekly Predictions', icon: 'calendar' },
+  { key: 'trust', label: 'AI Trust Engine', icon: 'search' },
+  { key: 'prices', label: 'Live Prices', icon: 'stocks' },
+];
 
 function Sidebar({ collapsed, onToggle }: { collapsed: boolean; onToggle: () => void }) {
   const router = useRouter();
@@ -56,7 +57,7 @@ function Sidebar({ collapsed, onToggle }: { collapsed: boolean; onToggle: () => 
             title={collapsed ? item.label : undefined}
             aria-current={activeView === item.key ? 'page' : undefined}
           >
-            <span className="shrink-0 text-[13px]">{item.icon}</span>
+            <TerminalIcon name={item.icon} size={14} className={activeView === item.key ? 'text-emerald-400 shrink-0' : 'text-slate-500 shrink-0'} />
             {!collapsed && (
               <span className="text-[10px] sm:text-sm">{item.label}</span>
             )}

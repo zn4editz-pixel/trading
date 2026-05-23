@@ -2,6 +2,7 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { useMarketData } from '@/lib/MarketDataContext';
 import { NIFTY_TICKERS, INTERNATIONAL_TICKERS } from '@/lib/marketConfig';
+import { TerminalIcon } from '@/components/icons/TerminalIcons';
 
 export default function LiveMarketPrices() {
   const { stocks, connectionStatus, market, lastFetchAt, feedPulse, pricesStreaming } = useMarketData();
@@ -35,8 +36,9 @@ export default function LiveMarketPrices() {
     <div className="space-y-5">
       <div className="flex items-center justify-between flex-wrap gap-3">
         <div>
-          <h2 className="text-lg font-bold text-white font-mono tracking-tight">
-            💹 Market Prices {pricesStreaming ? '— Live' : '— Last Close'}
+          <h2 className="text-lg font-bold text-white font-mono tracking-tight flex items-center gap-2">
+            <TerminalIcon name="stocks" size={20} className="text-emerald-400 shrink-0" />
+            Market Prices {pricesStreaming ? '— Live' : '— Last Close'}
           </h2>
           <p className="text-[9px] text-slate-500 font-mono">
             Yahoo Finance · {pricesStreaming
@@ -52,7 +54,7 @@ export default function LiveMarketPrices() {
                 className={`px-3 py-1 text-[9px] font-bold rounded-lg transition-all ${
                   filterMarket === m ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30' : 'text-slate-500 hover:text-white'
                 }`}>
-                {m === 'ALL' ? 'ALL' : m === 'INDIAN' ? '🇮🇳 INDIAN' : '🌐 INTL'}
+                {m === 'ALL' ? 'ALL' : m === 'INDIAN' ? 'INDIAN' : 'INTL'}
               </button>
             ))}
           </div>
@@ -116,7 +118,9 @@ export default function LiveMarketPrices() {
                 s.change >= 0 ? 'bg-emerald-950/5' : 'bg-red-950/5'
               }`}>
                 <div className="col-span-1 font-bold text-white flex items-center gap-1 truncate" title={ticker}>
-                  <span className="hidden sm:inline">{mkt === 'INDIAN' ? '🇮🇳' : '🇺🇸'}</span>
+                  <span className={`hidden sm:inline text-[7px] font-bold ${mkt === 'INDIAN' ? 'text-orange-400' : 'text-blue-400'}`}>
+                    {mkt === 'INDIAN' ? 'IN' : 'US'}
+                  </span>
                   {ticker}
                 </div>
                 <div className="col-span-2 hidden sm:block text-slate-400 truncate text-[7px] sm:text-[9px]" title={s.name}>{s.name}</div>

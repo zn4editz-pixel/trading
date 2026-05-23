@@ -1,5 +1,6 @@
 'use client';
 import { useMacroShock, clearMacroShock, type MacroShockEvent } from '@/lib/macroInterruptHandler';
+import { TerminalIcon } from '@/components/icons/TerminalIcons';
 
 const severityColor = (regime: string) =>
   regime === 'PANIC' ? 'from-red-600/95 via-red-500/85 to-red-700/95' :
@@ -39,7 +40,7 @@ export default function MacroShockBanner() {
         <div className="flex items-start justify-between">
           <div className="flex-1 min-w-0">
             <div className="flex items-center gap-3">
-              <span className="text-lg animate-pulse">🚨</span>
+              <TerminalIcon name="alert" size={20} className="text-red-100 shrink-0 animate-pulse" />
               <span className={`text-[10px] uppercase font-bold tracking-widest font-mono ${isPanic ? 'text-red-200' : 'text-orange-200'}`}>
                 Tier-1 Event Detected
               </span>

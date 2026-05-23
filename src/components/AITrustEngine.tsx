@@ -162,7 +162,7 @@ export default function AITrustEngine() {
     <div className="space-y-5 animate-fade-in">
       <div className="flex items-center justify-between border-b border-slate-800 pb-4">
         <div>
-          <h2 className="text-lg font-bold text-white font-mono tracking-tight">🔍 AI Trust Engine — Prediction Verification</h2>
+          <h2 className="text-lg font-bold text-white font-mono tracking-tight">AI Trust Engine — Prediction Verification</h2>
           <p className="text-[9px] text-slate-500 font-mono">Transparent, self-evaluating prediction intelligence — never fake, always validated</p>
         </div>
         <div className="flex items-center gap-2">

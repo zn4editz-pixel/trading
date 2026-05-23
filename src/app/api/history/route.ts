@@ -6,12 +6,12 @@ const yahooFinance = new YahooFinance();
 export const dynamic = 'force-dynamic';
 
 export async function GET(request: Request) {
+  const { searchParams } = new URL(request.url);
+  const symbol = searchParams.get('symbol') || '';
+  if (!symbol) {
+    return Response.json({ error: 'symbol parameter is required' }, { status: 400 });
+  }
   try {
-    const { searchParams } = new URL(request.url);
-    const symbol = searchParams.get('symbol');
-    if (!symbol) {
-      return Response.json({ error: 'symbol parameter is required' }, { status: 400 });
-    }
 
     const now = new Date();
     const interval = searchParams.get('interval') || '1d';
@@ -47,9 +47,14 @@ export async function GET(request: Request) {
 
     return Response.json({ symbol, candles, count: candles.length, timestamp: Date.now() });
   } catch (error) {
+    const message = error instanceof Error ? error.message : 'Unknown error';
+    console.warn('[history]', symbol, message);
     return Response.json({
-      error: error instanceof Error ? error.message : 'Unknown error',
+      symbol,
+      candles: [] as OHLC[],
+      count: 0,
       timestamp: Date.now(),
-    }, { status: 500 });
+      warning: message,
+    });
   }
 }

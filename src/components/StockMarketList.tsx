@@ -3,6 +3,7 @@ import React, { useState, useMemo } from 'react';
 import { useMarketData } from '@/lib/MarketDataContext';
 import { NIFTY_TICKERS, INTERNATIONAL_TICKERS } from '@/lib/marketConfig';
 import { getFeedStatusDisplay } from '@/lib/feedStatus';
+import { TerminalIcon } from '@/components/icons/TerminalIcons';
 
 export default function StockMarketList() {
   const { stocks, connectionStatus, pricesStreaming } = useMarketData();
@@ -68,7 +69,10 @@ export default function StockMarketList() {
     <div className="space-y-5">
       <div className="flex items-center justify-between flex-wrap gap-3">
         <div>
-          <h2 className="text-lg font-bold text-white font-mono tracking-tight">📋 Full Market Stock Lists</h2>
+          <h2 className="text-lg font-bold text-white font-mono tracking-tight flex items-center gap-2">
+            <TerminalIcon name="list" size={20} className="text-emerald-400 shrink-0" />
+            Full Market Stock Lists
+          </h2>
           <p className="text-[9px] text-slate-500 font-mono">
             NSE/BSE · S&P/NYSE/NASDAQ — Real data from Yahoo Finance
             {connectionStatus === 'disconnected' && <span className="text-red-400 ml-2">⚠️ No connection — data frozen</span>}
@@ -92,7 +96,10 @@ export default function StockMarketList() {
         <div className="flex items-center justify-between mb-3 px-1">
           <div className="flex items-center gap-2">
             <span className="h-2.5 w-2.5 rounded-full bg-orange-500 animate-pulse-glow" />
-            <h3 className="text-sm font-bold text-white font-mono">🇮🇳 Indian Stocks — NSE/BSE</h3>
+            <h3 className="text-sm font-bold text-white font-mono flex items-center gap-2">
+              <TerminalIcon name="india" size={16} className="text-orange-400" />
+              Indian Stocks — NSE/BSE
+            </h3>
             <span className="text-[9px] text-slate-500 font-mono bg-slate-950 px-2 py-0.5 rounded-full border border-slate-800">{indianEntries.length} stocks</span>
           </div>
           <span className="text-[8px] text-slate-600 font-mono flex items-center gap-1">
@@ -130,7 +137,10 @@ export default function StockMarketList() {
         <div className="flex items-center justify-between mb-3 px-1">
           <div className="flex items-center gap-2">
             <span className="h-2.5 w-2.5 rounded-full bg-blue-500 animate-pulse-glow" />
-            <h3 className="text-sm font-bold text-white font-mono">🌐 International Stocks — S&P / NYSE / NASDAQ</h3>
+            <h3 className="text-sm font-bold text-white font-mono flex items-center gap-2">
+              <TerminalIcon name="globe" size={16} className="text-blue-400" />
+              International Stocks — S&P / NYSE / NASDAQ
+            </h3>
             <span className="text-[9px] text-slate-500 font-mono bg-slate-950 px-2 py-0.5 rounded-full border border-slate-800">{intlEntries.length} stocks</span>
           </div>
           <span className="text-[8px] text-slate-600 font-mono flex items-center gap-1">

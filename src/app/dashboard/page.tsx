@@ -17,6 +17,7 @@ const AISelfLearningLoop = dynamic(() => import('@/components/AISelfLearningLoop
   ssr: false, loading: () => null,
 });
 import { getSessionCookie, getSessionRole, generateGuestCode, getGuestCodes, revokeGuestCode, destroySessionCookie } from '@/lib/sessionManager';
+import { TerminalIcon, type IconName } from '@/components/icons/TerminalIcons';
 
 const StockMarketList = dynamic(() => import('@/components/StockMarketList'), {
   ssr: false, loading: () => <div className="flex items-center justify-center h-64 text-slate-500 font-mono text-sm animate-pulse">Loading stock data…</div>,
@@ -159,23 +160,31 @@ function WorkspaceView() {
   const sentimentLabel = sentimentScore > 60 ? 'Bullish' : sentimentScore > 45 ? 'Neutral' : 'Bearish';
   const sentimentColor = sentimentLabel === 'Bullish' ? 'text-emerald-400' : sentimentLabel === 'Neutral' ? 'text-yellow-400' : 'text-red-400';
 
-  const navItems: { id: NavView; icon: string; label: string }[] = useMemo(() => {
-    const adminNav = [
-      { id: 'overview' as NavView, icon: '📊', label: 'Dashboard' },
-      { id: 'chart' as NavView, icon: '📈', label: 'Fullscreen Chart' },
-      { id: 'stocks' as NavView, icon: '💹', label: 'Stock Lists' },
-      { id: 'predictions' as NavView, icon: '🎯', label: 'Predictions' },
-      { id: 'trust' as NavView, icon: '🔐', label: 'AI Trust Engine' },
-      { id: 'prices' as NavView, icon: '💰', label: 'Live Prices' },
+  const navItems: { id: NavView; icon: IconName; label: string }[] = useMemo(() => {
+    const guestNav: { id: NavView; icon: IconName; label: string }[] = [
+      { id: 'overview', icon: 'dashboard', label: 'Dashboard' },
+      { id: 'chart', icon: 'chart', label: 'Chart' },
+      { id: 'prices', icon: 'prices', label: 'Prices' },
     ];
-    const guestNav = [
-      { id: 'overview' as NavView, icon: '📊', label: 'Dashboard' },
-      { id: 'chart' as NavView, icon: '📈', label: 'Fullscreen Chart' },
-      { id: 'prices' as NavView, icon: '💰', label: 'Live Prices' },
+    const adminNav: { id: NavView; icon: IconName; label: string }[] = [
+      { id: 'overview', icon: 'dashboard', label: 'Dashboard' },
+      { id: 'chart', icon: 'chart', label: 'Chart' },
+      { id: 'stocks', icon: 'stocks', label: 'Lists' },
+      { id: 'predictions', icon: 'predictions', label: 'Weekly' },
+      { id: 'trust', icon: 'trust', label: 'Trust' },
+      { id: 'prices', icon: 'prices', label: 'Prices' },
     ];
-    if (!mounted) return adminNav;
     return isAdmin ? adminNav : guestNav;
-  }, [mounted, isAdmin]);
+  }, [isAdmin]);
+
+  const viewTitles: Record<NavView, string> = {
+    overview: 'Dashboard Overview',
+    chart: 'Fullscreen Chart',
+    stocks: 'Stock Market Lists',
+    predictions: 'AI Predictions',
+    trust: 'AI Trust Engine',
+    prices: 'Live Market Prices',
+  };
 
   const renderMainContent = () => {
     switch (view) {
@@ -274,7 +283,7 @@ function WorkspaceView() {
               className={`shrink-0 px-2 sm:px-3 py-1.5 sm:py-2 text-[9px] sm:text-[10px] font-mono rounded-lg transition-all flex items-center gap-1 sm:gap-1.5 ${
                 view === item.id ? 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30' : 'text-slate-400 hover:bg-slate-800/50 hover:text-white border border-transparent'
               }`}>
-              <span>{item.icon}</span>
+              <TerminalIcon name={item.icon} size={14} className={view === item.id ? 'text-emerald-400' : 'text-slate-500'} />
               <span className="hidden xs:inline sm:inline">{item.label}</span>
             </button>
           ))}
@@ -320,12 +329,7 @@ function WorkspaceView() {
           <div className="flex items-center flex-wrap justify-between gap-2 border-b border-slate-800 pb-2 sm:pb-3 mb-4 sm:mb-5">
           <div className="min-w-0">
             <h1 className="text-base sm:text-lg md:text-xl font-bold tracking-tight text-white font-mono truncate">
-              {view === 'overview' ? '📊 Dashboard Overview' :
-               view === 'chart' ? '' :
-               view === 'stocks' ? '💹 Stock Market Lists' :
-               view === 'predictions' ? '🎯 AI Predictions' :
-               view === 'trust' ? '🔐 AI Trust Engine' :
-               view === 'prices' ? '💰 Live Market Prices' : '📊 Dashboard'}
+              {view === 'chart' ? 'Fullscreen Chart' : viewTitles[view]}
             </h1>
             <div className="flex items-center gap-1.5 sm:gap-2 mt-0.5">
               <span className="text-[7px] sm:text-[9px] text-slate-500 font-mono">
@@ -333,7 +337,9 @@ function WorkspaceView() {
                   ? 'Yahoo Finance · live quote feed (matches Google)'
                   : market.statusMessage}
               </span>
-              <span className="text-[8px] text-slate-600 font-mono">{time}</span>
+              {mounted && time ? (
+                <span className="text-[8px] text-slate-600 font-mono" suppressHydrationWarning>{time}</span>
+              ) : null}
             </div>
           </div>
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
