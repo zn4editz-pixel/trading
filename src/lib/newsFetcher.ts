@@ -1,6 +1,7 @@
 import { ALL_TICKERS, tickerToYahoo } from './marketConfig';
 import { classifySentiment } from './newsStore';
 import { isEliteSource } from './eliteSources';
+import { ELITE_OFFICIAL_FEEDS } from './eliteOfficialFeeds';
 import type { ClassifiedNewsItem } from './engineState';
 
 const seenHeadlines = new Set<string>();
@@ -126,14 +127,34 @@ const RSS_FEEDS: { url: string; source: string; skip: string[] }[] = [
   { url: 'https://news.google.com/rss/search?q=stock+market+OR+fed+OR+war+OR+sanctions&hl=en-US&gl=US&ceid=US:en', source: 'Google News', skip: ['Google News'] },
 ];
 
+/** Free elite intake: official RSS + Google News per @handle (no paid Twitter API). */
+async function fetchEliteOfficialNews(): Promise<{ headline: string; source: string; tickers: string[]; url?: string }[]> {
+  const batches = await Promise.all(
+    ELITE_OFFICIAL_FEEDS.map(async entry => {
+      const batch = await fetchRssNews(entry.url, entry.handle, entry.skipTitles);
+      if (!batch) return [];
+      return batch.slice(0, 8).map(item => ({
+        ...item,
+        source: entry.handle,
+        tickers: [...new Set([...item.tickers, ...findTickersInText(item.headline)])],
+      }));
+    }),
+  );
+  return batches.flat();
+}
+
 export async function fetchClassifiedNews(): Promise<ClassifiedNewsItem[]> {
-  const [yahooNews, ...rssResults] = await Promise.all([
+  const [yahooNews, eliteNews, ...rssResults] = await Promise.all([
     fetchYahooFinanceNews(),
+    fetchEliteOfficialNews(),
     ...RSS_FEEDS.map(f => fetchRssNews(f.url, f.source, f.skip)),
   ]);
   const rawItems: { headline: string; source: string; tickers: string[]; url?: string }[] = [];
   if (yahooNews) {
     for (const item of yahooNews) rawItems.push({ ...item, headline: sanitizeHeadline(item.headline) });
+  }
+  for (const item of eliteNews) {
+    rawItems.push({ ...item, headline: sanitizeHeadline(item.headline) });
   }
   for (const batch of rssResults) {
     if (!batch) continue;

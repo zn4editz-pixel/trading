@@ -1,5 +1,8 @@
 // Elite Source Whitelist — Tier-1 Geopolitical & Macroeconomic Intelligence
 // Only these sources can trigger MACRO_SHOCK events
+//
+// Live intake: free official RSS + Google News (see eliteOfficialFeeds.ts).
+// Paid X/Twitter API is intentionally not used.
 
 export const ELITE_TWITTER_HANDLES = [
   '@POTUS', '@WhiteHouse', '@StateDept', '@SecBlinken',

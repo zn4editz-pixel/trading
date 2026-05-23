@@ -1,6 +1,7 @@
 import { getEngineState } from '@/lib/engineState';
 import { ensureBackgroundEngine } from '@/lib/ensureEngine';
 import { isLLMConfigured, getLLMCacheStats } from '@/lib/llmIntegration';
+import { eliteHandlesCovered, eliteHandlesMissing, ELITE_OFFICIAL_FEEDS } from '@/lib/eliteOfficialFeeds';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
@@ -32,6 +33,14 @@ export async function GET() {
       active: engine.macroShockActive,
       detail: engine.macroShockDetail,
       info: engine.macroShockInfo,
+    },
+    eliteFeeds: {
+      mode: 'free-official-rss-and-google-news',
+      paidTwitterApi: false,
+      feedCount: ELITE_OFFICIAL_FEEDS.length,
+      handlesCovered: eliteHandlesCovered(),
+      handlesMissing: eliteHandlesMissing(),
+      engineEliteNews: engine.newsItems.filter(n => n.isElite).length,
     },
     selfAwareness: engine.selfAwareness,
     strategy: {

@@ -48,6 +48,7 @@ Healthy engine shows `engine.running: true` and `lastQuoteAge` under a few secon
 - **SSE** (`/api/stream`) — pushes cached quote JSON to the browser every 500ms–1s.
 - **Client** (`MarketDataContext`) — polls `/api/quotes` + listens to SSE; loads OHLC history in priority batches.
 - **AI** — client-side TA + ML; optional LLM via `/api/llm` when `LLM_API_KEY` is set.
+- **Elite macro sources** (`src/lib/eliteOfficialFeeds.ts`) — free only: official RSS (Fed, UN, ECB, Pentagon) plus Google News per `@FederalReserve`-style handle. **No paid X/Twitter API**; third-party Twitter RSS (OpenRSS, xcancel, RSS.app) is not used because they require whitelist or paid plans.
 
 ## Production build
 
