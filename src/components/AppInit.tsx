@@ -40,12 +40,6 @@ export default function AppInit({ children }: { children: React.ReactNode }) {
           Syncing...
         </div>
       )}
-      {syncStatus === 'error' && (
-        <div className="fixed top-2 right-2 z-[9999] bg-red-900/40 border border-red-700/60 rounded-lg px-2 py-1 text-[8px] font-mono text-red-400 flex items-center gap-1.5 backdrop-blur-sm shadow-2xl pointer-events-none">
-          <span className="h-1.5 w-1.5 rounded-full bg-red-500" />
-          Sync error
-        </div>
-      )}
       {children}
     </>
   );

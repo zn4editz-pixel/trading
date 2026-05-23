@@ -2,8 +2,8 @@
 import { useMacroShock, clearMacroShock, type MacroShockEvent } from '@/lib/macroInterruptHandler';
 
 const severityColor = (regime: string) =>
-  regime === 'PANIC' ? 'from-red-600/90 via-red-500/80 to-red-700/90' :
-  'from-orange-600/90 via-orange-500/80 to-orange-700/90';
+  regime === 'PANIC' ? 'from-red-600/95 via-red-500/85 to-red-700/95' :
+  'from-orange-600/95 via-orange-500/85 to-orange-700/95';
 
 const severityGlow = (regime: string) =>
   regime === 'PANIC' ? 'shadow-[0_0_30px_rgba(220,38,38,0.5)]' :
@@ -31,8 +31,11 @@ export default function MacroShockBanner() {
   const isPanic = shock.forcedRegime === 'PANIC';
 
   return (
-    <div className={`fixed top-0 left-0 right-0 z-[9999] bg-gradient-to-r ${severityColor(shock.forcedRegime)} ${severityGlow(shock.forcedRegime)} border-b-2 ${isPanic ? 'border-red-400' : 'border-orange-400'} animate-pulse`}>
-      <div className="max-w-7xl mx-auto px-4 py-3">
+    <div
+      role="alert"
+      className={`relative z-20 mb-3 sm:mb-4 rounded-xl overflow-hidden bg-linear-to-r ${severityColor(shock.forcedRegime)} ${severityGlow(shock.forcedRegime)} border-2 ${isPanic ? 'border-red-400' : 'border-orange-400'}`}
+    >
+      <div className="px-3 sm:px-4 py-2.5 sm:py-3">
         <div className="flex items-start justify-between">
           <div className="flex-1 min-w-0">
             <div className="flex items-center gap-3">

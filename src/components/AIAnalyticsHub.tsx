@@ -7,11 +7,8 @@ import { type MLModel } from '@/lib/mlEngine';
 import { addPredictions, getExpiryDate, getDateKey, computeTrustMetrics, resolvePending, getResolvedPredictions, archiveOldResolvedPredictions } from '@/lib/predictionStore';
 import { runAILearningOnResolved, getAILearningReport, getAIIndicatorWeights, getAIIndicatorPerformance, getAIFailurePatterns, getAICalibrationReport, getAILearningSnapshot } from '@/lib/aiLearningIntegration';
 import { getAdaptiveConfidence, buildAISnapshot } from '@/lib/ai';
-import { isEliteSource } from '@/lib/eliteSources';
-import { matchGeopoliticalEvent, getMacroShockSeverity, getVetoedTickers, getSafeHavenTickers, getAffectedTickers } from '@/lib/geoPoliticalMap';
-import { fireMacroShock, clearMacroShock, isMacroShockActive, getForcedRegime, getCurrentShock } from '@/lib/macroInterruptHandler';
+import { getCurrentShock } from '@/lib/macroInterruptHandler';
 import { applyServerMacroShock } from '@/lib/macroSync';
-import MacroShockBanner from './MacroShockBanner';
 
 interface NewsItem { id: string; timestamp: string; source: string; region: string; headline: string; sentiment: string; impactScore: number; }
 
@@ -683,17 +680,6 @@ export default function AIAnalyticsHub({ marketMode }: { marketMode: 'INDIAN' | 
           if (data.macro) {
             applyServerMacroShock({ active: !!data.macro.active, detail: data.macro.detail, info: data.macro.info });
           }
-          if (data.news && Array.isArray(data.news)) {
-            for (const item of data.news) {
-              if (!isEliteSource(item.source || '')) continue;
-              const impacts = matchGeopoliticalEvent(item.headline, item.summary);
-              if (impacts.length > 0) {
-                const regime = getMacroShockSeverity(impacts);
-                fireMacroShock(item.source, item.headline, impacts, regime);
-                break;
-              }
-            }
-          }
         } else {
           setNewsError(true);
         }
@@ -711,8 +697,6 @@ export default function AIAnalyticsHub({ marketMode }: { marketMode: 'INDIAN' | 
 
   return (
     <>
-      <MacroShockBanner />
-      {macShock?.active && <div className="h-16" />}
       <div className={`border border-slate-800 bg-slate-900/20 rounded-2xl p-5 backdrop-blur-sm shadow-xl space-y-5 hover:border-slate-700/60 transition-all duration-500 ${macShock?.active ? 'ring-2 ring-red-500/30' : ''}`}>
       {/* Header */}
       <div className="flex flex-wrap items-center justify-between border-b border-slate-800 pb-4 gap-3">

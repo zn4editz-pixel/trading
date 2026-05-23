@@ -3,6 +3,7 @@ import React, { Suspense, useEffect, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { MarketDataProvider } from '@/lib/MarketDataContext';
 import MarketStatusBar from '@/components/MarketStatusBar';
+import MacroShockBanner from '@/components/MacroShockBanner';
 import { startSessionMonitor, isSessionValid } from '@/lib/sessionManager';
 
 const NAV_ITEMS = [
@@ -128,6 +129,7 @@ export default function DashboardShell({ children }: { children: React.ReactNode
 
         <div className="flex-1 flex flex-col overflow-hidden">
           <main className="flex-1 overflow-y-auto p-3 sm:p-4 lg:p-8">
+            <MacroShockBanner />
             <MarketStatusBar />
             {children}
           </main>

@@ -5,9 +5,9 @@ import { analyzeNewsWithLLM, isLLMConfigured } from './llmIntegration';
 import { ALL_TICKERS } from './marketConfig';
 
 const BREAKING_KEYWORDS = [
-  'breaking', 'urgent', 'just in', 'developing', 'emergency', 'crisis', 'war',
-  'sanctions', 'rate hike', 'rate cut', 'crash', 'plunge', 'surge', 'default',
-  'bankruptcy', 'tariff', 'invasion', 'attack', 'explosion', 'earthquake',
+  'breaking:', 'breaking news', 'urgent:', 'just in:', 'developing:', 'state of emergency',
+  'declares war', 'military strike', 'nuclear', 'invasion', 'market crash', 'circuit breaker',
+  'bank run', 'sovereign default', 'missile strike',
 ];
 
 function normalizeTickers(raw: string[]): string[] {
@@ -56,8 +56,9 @@ export async function enrichNewsWithLLM(items: ClassifiedNewsItem[]): Promise<Cl
 export function detectMacroFromNews(items: ClassifiedNewsItem[]): EngineMacroShock | null {
   for (const item of items) {
     const impacts = matchGeopoliticalEvent(item.headline, item.summary);
-    const eliteOrUrgent = isEliteSource(item.source) || (item.llmUrgency ?? 0) >= 75 || isBreakingHeadline(item.headline);
-    if (impacts.length > 0 && eliteOrUrgent) {
+    const tier1 = isEliteSource(item.source) || (item.llmUrgency ?? 0) >= 85;
+    const breakingElite = isEliteSource(item.source) && isBreakingHeadline(item.headline);
+    if (impacts.length > 0 && (tier1 || breakingElite)) {
       const regime = getMacroShockSeverity(impacts);
       item.macroEventId = impacts[0].id;
       return {

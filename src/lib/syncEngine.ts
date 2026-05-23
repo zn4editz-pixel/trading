@@ -1,4 +1,5 @@
 import { logInfo, logError } from './errorTracker';
+import { getSessionCookie } from './sessionManager';
 
 export type SyncStatus = 'idle' | 'syncing' | 'synced' | 'error';
 
@@ -19,15 +20,16 @@ function setStatus(s: SyncStatus) {
   _listeners.forEach(fn => fn(s));
 }
 
-function isConfigured(): boolean {
+function canSync(): boolean {
   if (typeof window === 'undefined') return false;
-  // Check if Supabase env vars exist by calling a lightweight check
-  return true; // We let the API route decide if it's configured
+  const session = getSessionCookie();
+  if (!session?.email || session.expiresAt <= Date.now()) return false;
+  return session.role === 'admin';
 }
 
 // Push all local data stores to Supabase via server API
 export async function pushAllToSupabase(): Promise<void> {
-  if (typeof window === 'undefined') return;
+  if (typeof window === 'undefined' || !canSync()) return;
   setStatus('syncing');
   try {
     const body: Record<string, unknown> = {};
@@ -66,10 +68,15 @@ export async function pushAllToSupabase(): Promise<void> {
     const res = await fetch('/api/sync', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
+      credentials: 'include',
       body: JSON.stringify(body),
     });
 
     if (!res.ok) {
+      if (res.status === 401 || res.status === 500) {
+        setStatus('idle');
+        return;
+      }
       const errBody = await res.json().catch(() => ({}));
       logError('Sync', `Supabase push failed (${res.status})`, errBody);
       setStatus('error');
@@ -93,7 +100,7 @@ export async function pushAllToSupabase(): Promise<void> {
 
 // Pull data from Supabase into localStorage (for fresh devices)
 export async function pullFromSupabase(): Promise<void> {
-  if (typeof window === 'undefined') return;
+  if (typeof window === 'undefined' || !canSync()) return;
   setStatus('syncing');
   try {
     const existingPreds = localStorage.getItem('opencode_prediction_store');
@@ -110,8 +117,12 @@ export async function pullFromSupabase(): Promise<void> {
       return;
     }
 
-    const res = await fetch(`/api/sync?section=${sections.join(',')}`);
+    const res = await fetch(`/api/sync?section=${sections.join(',')}`, { credentials: 'include' });
     if (!res.ok) {
+      if (res.status === 401 || res.status === 500) {
+        setStatus('idle');
+        return;
+      }
       logError('Sync', `Supabase pull failed (${res.status})`);
       setStatus('error');
       return;

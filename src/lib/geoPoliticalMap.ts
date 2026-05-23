@@ -28,9 +28,9 @@ export const GEOPOLITICAL_MAP: GeopoliticalImpact[] = [
   // Central Bank / Rate Decisions
   {
     id: 'rate-shock',
-    keywords: ['rate cut', 'rate hike', 'federal reserve', 'jerome powell',
-               'emergency rate', 'interest rate', 'central bank', 'monetary policy',
-               'fed meeting', 'fomc', 'tightening', 'quantitative easing', 'quantitative tightening'],
+    keywords: ['emergency rate cut', 'emergency rate hike', 'surprise rate cut', 'surprise rate hike',
+               'fomc decision', 'fed raises rates', 'fed cuts rates', 'jerome powell',
+               'quantitative easing', 'quantitative tightening', 'basis points'],
     sectors: ['Financials', 'Real Estate', 'Technology'],
     tickers: ['SPY', 'QQQ', 'TLT', 'XLF'],
     action: 'VOLATILE',

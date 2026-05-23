@@ -37,11 +37,7 @@ const SmoothTicker = React.memo(function SmoothTicker({ items }: { items: { tick
   const scrollRef = useRef<HTMLDivElement>(null);
   const posRef = useRef(0);
   const rafRef = useRef(0);
-  const itemsRef = useRef(items);
-  const cellsRef = useRef<(HTMLDivElement | null)[]>([]);
-  itemsRef.current = items;
 
-  // requestAnimationFrame scroll loop (independent of React renders)
   useEffect(() => {
     const el = scrollRef.current;
     if (!el || items.length === 0) return;
@@ -49,7 +45,7 @@ const SmoothTicker = React.memo(function SmoothTicker({ items }: { items: { tick
     const step = () => {
       posRef.current -= 0.6;
       const half = el.scrollWidth / 2;
-      if (Math.abs(posRef.current) >= half) posRef.current = 0;
+      if (half > 0 && Math.abs(posRef.current) >= half) posRef.current = 0;
       el.style.transform = `translateX(${posRef.current}px)`;
       rafRef.current = requestAnimationFrame(step);
     };
@@ -57,33 +53,20 @@ const SmoothTicker = React.memo(function SmoothTicker({ items }: { items: { tick
     return () => cancelAnimationFrame(rafRef.current);
   }, [items.length]);
 
-  // Imperative DOM update before paint — no React re-render stutter
-  // eslint-disable-next-line react-hooks/rules-of-hooks
-  React.useLayoutEffect(() => {
-    const current = itemsRef.current;
-    for (let i = 0; i < current.length; i++) {
-      const cell = cellsRef.current[i];
-      if (!cell) continue;
-      const spans = cell.querySelectorAll('span');
-      if (spans.length >= 3) {
-        const d = current[i];
-        spans[1].textContent = `$${d.price.toFixed(2)}`;
-        spans[2].textContent = `${d.change >= 0 ? '+' : ''}${d.changePct.toFixed(2)}%`;
-        spans[2].className = d.change >= 0 ? 'text-emerald-400 price-change' : 'text-red-400 price-change';
-      }
-    }
-  });
-
   const doubled = useMemo(() => [...items, ...items], [items]);
 
   return (
     <div ref={scrollRef} className="flex whitespace-nowrap" style={{ willChange: 'transform' }}>
       {doubled.map((item, i) => (
-        <div key={i} ref={el => { cellsRef.current[i] = el; }}
-          className="flex items-center gap-1 sm:gap-2 sm:gap-4 text-[7px] sm:text-[8px] font-mono shrink-0 px-2 sm:px-4">
+        <div
+          key={`${item.ticker}-${i < items.length ? 'a' : 'b'}-${i}`}
+          className="flex items-center gap-1 sm:gap-4 text-[7px] sm:text-[8px] font-mono shrink-0 px-2 sm:px-4"
+        >
           <span className="font-bold text-white">{item.ticker}</span>
           <span className="text-slate-300">${item.price.toFixed(2)}</span>
-          <span className={`${item.change >= 0 ? 'text-emerald-400' : 'text-red-400'} price-change`}>{item.change >= 0 ? '+' : ''}{item.changePct.toFixed(2)}%</span>
+          <span className={item.change >= 0 ? 'text-emerald-400' : 'text-red-400'}>
+            {item.change >= 0 ? '+' : ''}{item.changePct.toFixed(2)}%
+          </span>
         </div>
       ))}
     </div>
@@ -297,15 +280,17 @@ function WorkspaceView() {
 
         {/* Real-time ticker — smooth rAF scrolling, no CSS animation stutter */}
         <div className="relative overflow-hidden h-6 sm:h-7 bg-slate-900/80 border border-slate-800 rounded-xl flex items-center mb-3 sm:mb-4">
-          <div className="absolute left-0 top-0 bottom-0 z-10 bg-gradient-to-r from-slate-900 to-transparent w-6 sm:w-8 pointer-events-none" />
-          <div className="absolute right-0 top-0 bottom-0 z-10 bg-gradient-to-l from-slate-900 to-transparent w-6 sm:w-8 pointer-events-none" />
-          <SmoothTicker items={tickerItems} />
+          <div className="absolute left-0 top-0 bottom-0 z-10 bg-linear-to-r from-slate-900 to-transparent w-6 sm:w-8 pointer-events-none" />
+          <div className="absolute right-0 top-0 bottom-0 z-10 bg-linear-to-l from-slate-900 to-transparent w-6 sm:w-8 pointer-events-none" />
+          {tickerItems.length > 0 ? <SmoothTicker items={tickerItems} /> : (
+            <span className="text-[8px] font-mono text-slate-600 px-3">Loading ticker…</span>
+          )}
         </div>
 
         {/* Guest welcome banner */}
         {mounted && !isAdmin && session && (
-          <div className="mb-3 sm:mb-4 flex items-center gap-2 bg-gradient-to-r from-blue-500/5 to-indigo-500/5 border border-blue-500/20 rounded-xl px-3 sm:px-4 py-2 sm:py-2.5">
-            <div className="w-6 h-6 sm:w-7 sm:h-7 rounded-full bg-gradient-to-br from-blue-400 to-indigo-500 flex items-center justify-center text-white text-[8px] sm:text-[10px] font-bold font-mono shrink-0">
+          <div className="mb-3 sm:mb-4 flex items-center gap-2 bg-linear-to-r from-blue-500/5 to-indigo-500/5 border border-blue-500/20 rounded-xl px-3 sm:px-4 py-2 sm:py-2.5">
+            <div className="w-6 h-6 sm:w-7 sm:h-7 rounded-full bg-linear-to-br from-blue-400 to-indigo-500 flex items-center justify-center text-white text-[8px] sm:text-[10px] font-bold font-mono shrink-0">
               {guestName.charAt(0).toUpperCase()}
             </div>
             <div className="flex-1 min-w-0">
