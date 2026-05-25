@@ -1,6 +1,6 @@
 import { getEngineState, markNewsCycle, markMacroShock, type ClassifiedNewsItem } from '@/lib/engineState';
 import { fetchClassifiedNews } from '@/lib/newsFetcher';
-import { processNewsPipeline } from '@/lib/llmNewsPipeline';
+import { processNewsPipeline, isMacroShockFresh } from '@/lib/llmNewsPipeline';
 import { ensureBackgroundEngine } from '@/lib/ensureEngine';
 import { isLLMConfigured } from '@/lib/llmIntegration';
 
@@ -10,6 +10,19 @@ export const runtime = 'nodejs';
 
 const STALE_NEWS_MS = 90_000;
 let inflightNews: Promise<ClassifiedNewsItem[]> | null = null;
+
+function macroPayload(engine: ReturnType<typeof getEngineState>) {
+  const fresh = engine.macroShockActive && isMacroShockFresh(engine.macroShockDetail);
+  if (!fresh) {
+    if (engine.macroShockActive) markMacroShock(false, '', null);
+    return { active: false, info: null, detail: null };
+  }
+  return {
+    active: true,
+    info: engine.macroShockInfo || null,
+    detail: engine.macroShockDetail,
+  };
+}
 
 function newsResponse(engine: ReturnType<typeof getEngineState>, news: ClassifiedNewsItem[], cached: boolean, generated: boolean) {
   const age = engine.lastNewsCycle ? Date.now() - engine.lastNewsCycle : 0;
@@ -21,11 +34,7 @@ function newsResponse(engine: ReturnType<typeof getEngineState>, news: Classifie
     age: age > 0 ? `${Math.round(age / 1000)}s` : '0s',
     llmConfigured: isLLMConfigured(),
     llmEnhancedCount: news.filter(n => n.llmAnalyzed).length,
-    macro: {
-      active: engine.macroShockActive,
-      info: engine.macroShockInfo || null,
-      detail: engine.macroShockDetail,
-    },
+    macro: macroPayload(engine),
   });
 }
 

@@ -103,10 +103,84 @@ export const GEOPOLITICAL_MAP: GeopoliticalImpact[] = [
   },
 ];
 
-export function matchGeopoliticalEvent(headline: string, summary?: string): GeopoliticalImpact[] {
-  const text = `${headline} ${summary || ''}`.toLowerCase();
+/** India-specific macro events (RBI, NSE, rupee, FII, policy). */
+export const INDIAN_MACRO_MAP: GeopoliticalImpact[] = [
+  {
+    id: 'india-rbi-policy',
+    keywords: [
+      'reserve bank of india', 'rbi governor', 'rbi raises', 'rbi cuts', 'rbi holds',
+      'repo rate', 'reverse repo', 'mpc decision', 'monetary policy committee',
+      'crr ', 'slr ', 'liquidity adjustment facility', 'laf ', 'standing deposit facility',
+      'emergency rate', 'surprise rate cut india', 'surprise rate hike india',
+    ],
+    sectors: ['Banking', 'Financials', 'NBFC'],
+    tickers: ['HDFCBANK', 'ICICIBANK', 'SBIN', 'AXISBANK', 'KOTAKBANK', 'BAJFINANCE', 'SHRIRAMFIN'],
+    action: 'VOLATILE',
+    affectedMarkets: ['^NSEI', 'NIFTY_50', 'BANKNIFTY'],
+    safeHavens: ['ITC', 'HINDUNILVR', 'GC=F'],
+    severity: 'HIGH',
+  },
+  {
+    id: 'india-market-shock',
+    keywords: [
+      'nifty crash', 'sensex crash', 'nifty plunges', 'sensex plunges',
+      'circuit breaker', 'upper circuit', 'lower circuit', 'market halt india',
+      'fii selling', 'fii outflow', 'fpi outflow', 'foreign investors sell india',
+      'rupee falls', 'rupee weakens', 'rupee hits record', 'inr depreciates',
+      'adani group', 'hindenburg', 'shell company india',
+    ],
+    sectors: ['Broad Market', 'Banking', 'Energy'],
+    tickers: ['RELIANCE', 'HDFCBANK', 'ICICIBANK', 'SBIN', 'ADANIENT', 'ONGC', 'TATASTEEL'],
+    action: 'BEARISH',
+    affectedMarkets: ['^NSEI', 'NIFTY_50', 'BANKNIFTY'],
+    safeHavens: ['ITC', 'HINDUNILVR', 'SUNPHARMA', 'GC=F'],
+    severity: 'HIGH',
+  },
+  {
+    id: 'india-fiscal-policy',
+    keywords: [
+      'union budget', 'interim budget india', 'finance minister', 'fiscal deficit india',
+      'gst council', 'gst rate', 'direct tax india', 'capital gains tax india',
+      'sebi ban', 'sebi probe', 'sebi penalty', 'sebi circular',
+    ],
+    sectors: ['Policy', 'Consumption', 'Infrastructure'],
+    tickers: ['RELIANCE', 'LT', 'ITC', 'MARUTI', 'TCS', 'INFY'],
+    action: 'VOLATILE',
+    affectedMarkets: ['^NSEI', 'NIFTY_50'],
+    safeHavens: ['ITC', 'HINDUNILVR'],
+    severity: 'HIGH',
+  },
+  {
+    id: 'india-crude-impact',
+    keywords: [
+      'crude oil india', 'india oil import', 'fuel price india', 'petrol diesel price',
+      'omc stocks', 'under-recovery', 'india inflation cpi', 'wpi india',
+    ],
+    sectors: ['Energy', 'OMCs', 'Aviation'],
+    tickers: ['RELIANCE', 'ONGC', 'BPCL', 'IOC', 'NTPC', 'POWERGRID'],
+    action: 'VOLATILE',
+    affectedMarkets: ['^NSEI', 'NIFTY_50'],
+    safeHavens: ['ITC', 'TECHM'],
+    severity: 'MEDIUM',
+  },
+  {
+    id: 'india-border-risk',
+    keywords: [
+      'india pakistan', 'loc firing', 'ladakh', 'galwan', 'india china border',
+      'border tension india', 'ceasefire violation', 'surgical strike',
+    ],
+    sectors: ['Defense', 'Energy'],
+    tickers: ['LT', 'RELIANCE', 'ONGC', 'TATASTEEL', 'COALINDIA'],
+    action: 'VOLATILE',
+    affectedMarkets: ['^NSEI', 'NIFTY_50'],
+    safeHavens: ['ITC', 'HINDUNILVR', 'GC=F'],
+    severity: 'HIGH',
+  },
+];
+
+function matchFromMap(text: string, map: GeopoliticalImpact[]): GeopoliticalImpact[] {
   const matches: GeopoliticalImpact[] = [];
-  for (const entry of GEOPOLITICAL_MAP) {
+  for (const entry of map) {
     for (const kw of entry.keywords) {
       if (text.includes(kw.toLowerCase())) {
         matches.push(entry);
@@ -115,6 +189,28 @@ export function matchGeopoliticalEvent(headline: string, summary?: string): Geop
     }
   }
   return matches;
+}
+
+export function matchGeopoliticalEvent(headline: string, summary?: string): GeopoliticalImpact[] {
+  const text = `${headline} ${summary || ''}`.toLowerCase();
+  return matchFromMap(text, GEOPOLITICAL_MAP);
+}
+
+export function matchIndianMacroEvent(headline: string, summary?: string): GeopoliticalImpact[] {
+  const text = `${headline} ${summary || ''}`.toLowerCase();
+  return matchFromMap(text, INDIAN_MACRO_MAP);
+}
+
+/** Global + India macro keyword matches (deduped by id). */
+export function matchAllMacroEvents(headline: string, summary?: string): GeopoliticalImpact[] {
+  const seen = new Set<string>();
+  const out: GeopoliticalImpact[] = [];
+  for (const m of [...matchGeopoliticalEvent(headline, summary), ...matchIndianMacroEvent(headline, summary)]) {
+    if (seen.has(m.id)) continue;
+    seen.add(m.id);
+    out.push(m);
+  }
+  return out;
 }
 
 export function getAffectedTickers(impacts: GeopoliticalImpact[]): string[] {
@@ -131,6 +227,7 @@ export function getVetoedTickers(impacts: GeopoliticalImpact[]): string[] {
 
 export function getMacroShockSeverity(impacts: GeopoliticalImpact[]): 'PANIC' | 'HIGH_VOLATILITY' {
   if (impacts.some(i => i.severity === 'HIGH' && i.id === 'armed-conflict')) return 'PANIC';
+  if (impacts.some(i => i.severity === 'HIGH' && i.id === 'india-market-shock')) return 'PANIC';
   if (impacts.some(i => i.severity === 'HIGH' && (i.action === 'BEARISH' || i.action === 'BULLISH'))) return 'HIGH_VOLATILITY';
   return 'HIGH_VOLATILITY';
 }

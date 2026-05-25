@@ -1,21 +1,23 @@
 'use client';
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState } from 'react';
 import { useMarketData } from '@/lib/MarketDataContext';
-import { NIFTY_TICKERS, INTERNATIONAL_TICKERS } from '@/lib/marketConfig';
+import { isIndianTicker, INTERNATIONAL_TICKERS, INDIAN_UNIVERSE_LABEL } from '@/lib/marketConfig';
 import { TerminalIcon } from '@/components/icons/TerminalIcons';
 import ClientOnly from '@/components/ClientOnly';
+import SmoothPrice from '@/components/SmoothPrice';
+import { getFeedStatusDisplay } from '@/lib/feedStatus';
 
 export default function LiveMarketPrices() {
   const { stocks, connectionStatus, market, lastFetchAt, feedPulse, pricesStreaming } = useMarketData();
+  const feed = getFeedStatusDisplay(connectionStatus, pricesStreaming, market.phase);
   const connected = connectionStatus !== 'disconnected';
-  const flashRef = useRef<Record<string, number>>({});
   const [filterMarket, setFilterMarket] = useState<'ALL' | 'INDIAN' | 'INTERNATIONAL'>('ALL');
   const [sortBy, setSortBy] = useState<'changePercent' | 'volume' | 'price'>('changePercent');
 
   const allStocks = Object.entries(stocks).map(([ticker, data]) => ({
     ticker,
     data,
-    market: NIFTY_TICKERS.includes(ticker) ? 'INDIAN' as const : INTERNATIONAL_TICKERS.includes(ticker) ? 'INTERNATIONAL' as const : null,
+    market: isIndianTicker(ticker) ? 'INDIAN' as const : INTERNATIONAL_TICKERS.includes(ticker) ? 'INTERNATIONAL' as const : null,
   })).filter(s => s.market !== null && s.data.price > 0);
 
   const filtered = allStocks
@@ -42,7 +44,7 @@ export default function LiveMarketPrices() {
             Market Prices {pricesStreaming ? '— Live' : '— Last Close'}
           </h2>
           <p className="text-[9px] text-slate-500 font-mono">
-            Yahoo Finance · {pricesStreaming
+            {INDIAN_UNIVERSE_LABEL} · Yahoo Finance · {pricesStreaming
               ? 'updates when trades print (regular / pre / post session)'
               : 'market closed — prices locked to official last close (no fake flicker)'}
             {connectionStatus === 'disconnected' && <span className="text-red-400 ml-2">⚠️ No connection</span>}
@@ -65,12 +67,9 @@ export default function LiveMarketPrices() {
             <option value="volume">Sort: Volume</option>
             <option value="price">Sort: Price</option>
           </select>
-          <span className="text-[8px] text-slate-600 font-mono flex items-center gap-1 bg-slate-950 px-2 py-1 rounded-full border border-slate-800">
-            <span className={`h-1.5 w-1.5 rounded-full ${
-              connectionStatus === 'disconnected' ? 'bg-red-500'
-                : pricesStreaming ? 'bg-emerald-500 animate-pulse' : 'bg-amber-500'
-            }`} />
-            {count} stocks · {connected ? (pricesStreaming ? `LIVE #${feedPulse}` : `CLOSED · sync #${feedPulse}`) : 'OFFLINE'}
+          <span className={`text-[8px] font-mono flex items-center gap-1 bg-slate-950 px-2 py-1 rounded-full border border-slate-800 ${feed.badgeClass}`}>
+            <span className={`h-1.5 w-1.5 rounded-full ${feed.dotClass}`} />
+            {count} stocks · {connected ? `${feed.label} #${feedPulse}` : 'OFFLINE'}
           </span>
         </div>
       </div>
@@ -111,9 +110,6 @@ export default function LiveMarketPrices() {
             const dayRange = s.high - s.low || 1;
             const posFromLow = ((s.price - s.low) / dayRange) * 100;
             const currency = mkt === 'INDIAN' ? '₹' : '$';
-            const prev = flashRef.current[ticker];
-            const priceChanged = pricesStreaming && prev !== undefined && prev !== s.price;
-            flashRef.current[ticker] = s.price;
             return (
               <div key={ticker} className={`grid grid-cols-6 sm:grid-cols-10 lg:grid-cols-12 gap-1 sm:gap-2 px-2 sm:px-4 py-2 sm:py-2.5 text-[8px] sm:text-[10px] font-mono items-center hover:bg-slate-800/20 border-b border-slate-800/20 ${
                 s.change >= 0 ? 'bg-emerald-950/5' : 'bg-red-950/5'
@@ -125,7 +121,9 @@ export default function LiveMarketPrices() {
                   {ticker}
                 </div>
                 <div className="col-span-2 hidden sm:block text-slate-400 truncate text-[7px] sm:text-[9px]" title={s.name}>{s.name}</div>
-                <div className={`col-span-1 text-right font-bold text-white text-[9px] sm:text-[11px] price-value ${priceChanged ? 'price-flash' : ''}`}>{currency}{s.price.toFixed(2)}</div>
+                <div className="col-span-1 text-right font-bold text-white text-[9px] sm:text-[11px]">
+                  <SmoothPrice value={s.price} decimals={2} prefix={currency} />
+                </div>
                 <div className={`col-span-1 text-right font-bold price-change ${s.change >= 0 ? 'text-emerald-400' : 'text-red-400'}`}>
                   {s.change >= 0 ? '+' : ''}{s.change.toFixed(2)}
                 </div>

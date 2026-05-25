@@ -21,7 +21,7 @@ const models = new Map<string, MLModel>();
 const MAX_MODELS = 100; // bounded to prevent memory leak
 
 const historyCache = new Map<string, { candles: OHLC[]; fetchedAt: number }>();
-const MAX_CACHE_ENTRIES = 60;   // reduced from 120 for memory
+const MAX_CACHE_ENTRIES = process.env.RENDER === 'true' ? 90 : 60;
 const HISTORY_TTL = 60 * 60 * 1000;
 
 let lastHistoryCall = 0;
@@ -39,7 +39,7 @@ let started = false;
 let mlCursor = 0;
 
 const QUOTE_INTERVAL_MS = process.env.RENDER === 'true' ? 3000 : 1000;
-const ML_BATCH_SIZE = process.env.NODE_ENV === 'development' ? 10 : 18;
+const ML_BATCH_SIZE = process.env.RENDER === 'true' ? 22 : process.env.NODE_ENV === 'development' ? 10 : 18;
 const MEMORY_PRESSURE_MB = process.env.RENDER === 'true' ? 420 : 512;
 
 function log(msg: string) { console.log(`[Engine] ${msg}`); }

@@ -107,8 +107,12 @@ export const STATIC_MARKET_PLACEHOLDER: MarketSummary = {
 };
 
 function exchangeForYahooSymbol(sym: string): ExchangeId {
-  if (sym.endsWith('.NS') || sym === '^NSEI' || sym === '^BSESN') return 'NSE';
+  if (sym.endsWith('.NS') || sym === '^NSEI' || sym === '^NSEBANK' || sym === '^BSESN') return 'NSE';
   return 'US';
+}
+
+export function exchangeStatusForSymbol(sym: string, market: MarketSummary): ExchangeStatus {
+  return exchangeForYahooSymbol(sym) === 'NSE' ? market.nse : market.us;
 }
 
 /** No new trades expected — keep one stable last-close price (no intraday overlay). */

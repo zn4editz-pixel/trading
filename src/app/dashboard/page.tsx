@@ -1,9 +1,9 @@
 'use client';
-import React, { useState, useEffect, useMemo, Suspense, useCallback, useRef } from 'react';
+import React, { useState, useEffect, useMemo, Suspense, useCallback, useRef, useTransition } from 'react';
 import { useSearchParams, useRouter } from 'next/navigation';
 import dynamic from 'next/dynamic';
 import { useMarketData } from '@/lib/MarketDataContext';
-import { INDEX_NAMES } from '@/lib/marketConfig';
+import { INDEX_NAMES, isIndianTicker } from '@/lib/marketConfig';
 const AIAnalyticsHub = dynamic(() => import('@/components/AIAnalyticsHub'), {
   ssr: false, loading: () => <div className="flex items-center justify-center h-64 text-slate-500 font-mono text-sm animate-pulse">Loading AI analytics…</div>,
 });
@@ -18,6 +18,10 @@ const AISelfLearningLoop = dynamic(() => import('@/components/AISelfLearningLoop
 });
 import { getSessionCookie, getSessionRole, generateGuestCode, getGuestCodes, revokeGuestCode, destroySessionCookie } from '@/lib/sessionManager';
 import { TerminalIcon, type IconName } from '@/components/icons/TerminalIcons';
+import SmoothPrice from '@/components/SmoothPrice';
+import { getFeedStatusDisplay } from '@/lib/feedStatus';
+import DashboardClock from '@/components/dashboard/DashboardClock';
+import TraderEdgePanel from '@/components/TraderEdgePanel';
 
 const StockMarketList = dynamic(() => import('@/components/StockMarketList'), {
   ssr: false, loading: () => <div className="flex items-center justify-center h-64 text-slate-500 font-mono text-sm animate-pulse">Loading stock data…</div>,
@@ -34,7 +38,7 @@ const AITrustEngine = dynamic(() => import('@/components/AITrustEngine'), {
 
 type NavView = 'overview' | 'chart' | 'stocks' | 'predictions' | 'trust' | 'prices';
 
-const SmoothTicker = React.memo(function SmoothTicker({ items }: { items: { ticker: string; price: number; change: number; changePct: number }[] }) {
+const SmoothTicker = React.memo(function SmoothTicker({ items }: { items: { ticker: string; price: number; change: number; changePct: number; currency: string }[] }) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const posRef = useRef(0);
   const rafRef = useRef(0);
@@ -64,7 +68,7 @@ const SmoothTicker = React.memo(function SmoothTicker({ items }: { items: { tick
           className="flex items-center gap-1 sm:gap-4 text-[7px] sm:text-[8px] font-mono shrink-0 px-2 sm:px-4"
         >
           <span className="font-bold text-white">{item.ticker}</span>
-          <span className="text-slate-300">${item.price.toFixed(2)}</span>
+          <SmoothPrice value={item.price} decimals={2} prefix={item.currency} className="text-slate-300" />
           <span className={item.change >= 0 ? 'text-emerald-400' : 'text-red-400'}>
             {item.change >= 0 ? '+' : ''}{item.changePct.toFixed(2)}%
           </span>
@@ -84,12 +88,11 @@ const SmoothTicker = React.memo(function SmoothTicker({ items }: { items: { tick
 function WorkspaceView() {
   const searchParams = useSearchParams();
   const router = useRouter();
-  const { indices, isLive, pricesStreaming, stocks, market } = useMarketData();
-  const [time, setTime] = useState('');
+  const { indices, isLive, pricesStreaming, stocks, market, connectionStatus } = useMarketData();
   const [mounted, setMounted] = useState(false);
   const [isAdmin, setIsAdmin] = useState(false);
   const [guestName, setGuestName] = useState('');
-  const [now, setNow] = useState(0);
+  const [guestNow, setGuestNow] = useState(0);
 
   useEffect(() => {
     setMounted(true);
@@ -102,31 +105,47 @@ function WorkspaceView() {
   }, []);
 
   const view = (searchParams.get('view') as NavView) || 'overview';
-
-  const setView = useCallback((v: NavView) => {
-    router.push(`/dashboard?view=${v}`);
-  }, [router]);
-
-  const session = useMemo(() => (mounted ? getSessionCookie() : null), [now, mounted]);
+  const [visitedViews, setVisitedViews] = useState<Set<NavView>>(() => new Set(['overview']));
 
   useEffect(() => {
-    setNow(Date.now());
-    const t = setInterval(() => {
-      setTime(new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' }));
-      setNow(Date.now());
-    }, 1000);
-    return () => clearInterval(t);
-  }, []);
+    setVisitedViews(prev => (prev.has(view) ? prev : new Set([...prev, view])));
+  }, [view]);
 
+  const [, startViewTransition] = useTransition();
+  const setView = useCallback((v: NavView) => {
+    startViewTransition(() => {
+      router.push(`/dashboard?view=${v}`, { scroll: false });
+    });
+  }, [router]);
+
+  const session = useMemo(() => (mounted ? getSessionCookie() : null), [mounted]);
+
+  useEffect(() => {
+    if (!mounted || isAdmin) return;
+    setGuestNow(Date.now());
+    const t = setInterval(() => setGuestNow(Date.now()), 10000);
+    return () => clearInterval(t);
+  }, [mounted, isAdmin]);
+
+  const feed = getFeedStatusDisplay(connectionStatus, pricesStreaming, market.phase);
   const nseIndex = indices['^NSEI'];
   const spIndex = indices['^GSPC'];
 
   const tickerItems = useMemo(() => {
-    const items: { ticker: string; price: number; change: number; changePct: number }[] = [];
+    const items: { ticker: string; price: number; change: number; changePct: number; currency: string }[] = [];
     const preferred = ['^NSEI', '^BSESN', '^GSPC', '^IXIC', 'RELIANCE', 'TCS', 'HDFCBANK', 'INFY', 'ICICIBANK', 'SBIN', 'ITC', 'AAPL', 'MSFT', 'GOOGL', 'AMZN', 'NVDA', 'META', 'TSLA', 'JPM'];
     for (const sym of preferred) {
       const q = sym.startsWith('^') ? indices[sym] : stocks[sym];
-      if (q?.price && q.price > 0) items.push({ ticker: INDEX_NAMES[sym] || sym, price: q.price, change: q.change || 0, changePct: q.changePercent || 0 });
+      const indian = sym === '^NSEI' || sym === '^BSESN' || sym === '^NSEBANK' || isIndianTicker(sym);
+      if (q?.price && q.price > 0) {
+        items.push({
+          ticker: INDEX_NAMES[sym] || sym,
+          price: q.price,
+          change: q.change || 0,
+          changePct: q.changePercent || 0,
+          currency: indian ? '₹' : '$',
+        });
+      }
     }
     return items;
   }, [stocks, indices]);
@@ -186,33 +205,15 @@ function WorkspaceView() {
     prices: 'Live Market Prices',
   };
 
-  const renderMainContent = () => {
-    switch (view) {
-      case 'chart':
-        return (
-          <div className="fixed inset-0 z-50 bg-slate-950 flex flex-col">
-            <div className="flex items-center justify-between px-4 py-2 bg-slate-900 border-b border-slate-800 shrink-0">
-              <button onClick={() => setView('overview')} className="text-[9px] font-mono text-slate-500 hover:text-white transition-colors">← Back to Dashboard</button>
-              <span className="text-[8px] font-mono text-slate-600">FULLSCREEN CHART</span>
-            </div>
-            <div className="flex-1 min-h-0">
-              <TradingChartInner />
-            </div>
-          </div>
-        );
-      case 'stocks': return <StockMarketList />;
-      case 'predictions': return <WeeklyPredictions />;
-      case 'trust': return <AITrustEngine />;
-      case 'prices': return <LiveMarketPrices />;
-      default: return (
+  const overviewPanel = (
         <div className="space-y-4 sm:space-y-5">
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 sm:gap-3">
             <div className="border border-slate-800 bg-slate-900/20 rounded-xl p-2 sm:p-3">
-              <div className="text-[7px] font-mono text-slate-500 uppercase tracking-wider">NIFTY 50</div>
+              <div className="text-[7px] font-mono text-slate-500 uppercase tracking-wider">NIFTY 50 (live)</div>
               {nseIndex ? (
                 <div className="flex items-baseline gap-1 sm:gap-2 mt-1">
-                  <span className="text-base sm:text-lg font-bold font-mono text-white">{nseIndex.price.toFixed(1)}</span>
-                  <span className={`text-[9px] sm:text-[10px] font-mono font-bold ${nseIndex.change >= 0 ? 'text-emerald-400' : 'text-red-400'}`}>{nseIndex.change >= 0 ? '+' : ''}{nseIndex.changePercent.toFixed(2)}%</span>
+                  <SmoothPrice value={nseIndex.price} decimals={1} className="text-base sm:text-lg font-bold font-mono text-white" />
+                  <span className={`text-[9px] sm:text-[10px] font-mono font-bold price-change ${nseIndex.change >= 0 ? 'text-emerald-400' : 'text-red-400'}`}>{nseIndex.change >= 0 ? '+' : ''}{nseIndex.changePercent.toFixed(2)}%</span>
                 </div>
               ) : <div className="text-[9px] text-slate-600 mt-2 font-mono">Loading…</div>}
             </div>
@@ -220,8 +221,8 @@ function WorkspaceView() {
               <div className="text-[7px] font-mono text-slate-500 uppercase tracking-wider">S&P 500</div>
               {spIndex ? (
                 <div className="flex items-baseline gap-1 sm:gap-2 mt-1">
-                  <span className="text-base sm:text-lg font-bold font-mono text-white">{spIndex.price.toFixed(1)}</span>
-                  <span className={`text-[9px] sm:text-[10px] font-mono font-bold ${spIndex.change >= 0 ? 'text-emerald-400' : 'text-red-400'}`}>{spIndex.change >= 0 ? '+' : ''}{spIndex.changePercent.toFixed(2)}%</span>
+                  <SmoothPrice value={spIndex.price} decimals={1} className="text-base sm:text-lg font-bold font-mono text-white" />
+                  <span className={`text-[9px] sm:text-[10px] font-mono font-bold price-change ${spIndex.change >= 0 ? 'text-emerald-400' : 'text-red-400'}`}>{spIndex.change >= 0 ? '+' : ''}{spIndex.changePercent.toFixed(2)}%</span>
                 </div>
               ) : <div className="text-[9px] text-slate-600 mt-2 font-mono">Loading…</div>}
             </div>
@@ -235,15 +236,18 @@ function WorkspaceView() {
             <div className="border border-slate-800 bg-slate-900/20 rounded-xl p-2 sm:p-3">
               <div className="text-[7px] font-mono text-slate-500 uppercase tracking-wider">Status</div>
               <div className="flex items-center gap-1 sm:gap-2 mt-1">
-                <span className={`h-1.5 sm:h-2 w-1.5 sm:w-2 rounded-full ${isLive ? (pricesStreaming ? 'bg-emerald-500 animate-pulse' : 'bg-amber-500') : 'bg-red-500'}`} />
-                <span className="text-[9px] sm:text-[10px] font-mono text-white">
-                  {!isLive ? 'OFFLINE' : pricesStreaming ? 'LIVE DATA' : 'LAST CLOSE'}
+                <span className={`h-1.5 sm:h-2 w-1.5 sm:w-2 rounded-full ${feed.dotClass}`} />
+                <span className={`text-[9px] sm:text-[10px] font-mono font-bold ${feed.badgeClass.split(' ')[0]}`}>
+                  {feed.label}
                 </span>
               </div>
+              <p className="text-[7px] text-slate-600 font-mono mt-1 truncate" title={market.statusMessage}>{market.statusMessage}</p>
             </div>
           </div>
 
-          <AIAnalyticsHub marketMode="INDIAN" />
+          <AIAnalyticsHub marketMode="INDIAN" isActive={view === 'overview'} />
+
+          <TraderEdgePanel />
 
           {/* Supplementary widgets below main dashboard */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-5">
@@ -268,8 +272,51 @@ function WorkspaceView() {
             </div>
           </div>
         </div>
+  );
+
+  const renderMainContent = () => {
+    if (view === 'chart') {
+      return (
+        <div className="fixed inset-0 z-50 bg-slate-950 flex flex-col">
+          <div className="flex items-center justify-between px-4 py-2 bg-slate-900 border-b border-slate-800 shrink-0">
+            <button onClick={() => setView('overview')} className="text-[9px] font-mono text-slate-500 hover:text-white transition-colors">← Back to Dashboard</button>
+            <span className="text-[8px] font-mono text-slate-600">FULLSCREEN CHART</span>
+          </div>
+          <div className="flex-1 min-h-0">
+            <TradingChartInner />
+          </div>
+        </div>
       );
     }
+    return (
+      <>
+        {visitedViews.has('overview') && (
+          <div className={view === 'overview' ? undefined : 'hidden'} aria-hidden={view !== 'overview'}>
+            {overviewPanel}
+          </div>
+        )}
+        {visitedViews.has('stocks') && (
+          <div className={view === 'stocks' ? undefined : 'hidden'} aria-hidden={view !== 'stocks'}>
+            <StockMarketList />
+          </div>
+        )}
+        {visitedViews.has('predictions') && (
+          <div className={view === 'predictions' ? undefined : 'hidden'} aria-hidden={view !== 'predictions'}>
+            <WeeklyPredictions />
+          </div>
+        )}
+        {visitedViews.has('trust') && (
+          <div className={view === 'trust' ? undefined : 'hidden'} aria-hidden={view !== 'trust'}>
+            <AITrustEngine />
+          </div>
+        )}
+        {visitedViews.has('prices') && (
+          <div className={view === 'prices' ? undefined : 'hidden'} aria-hidden={view !== 'prices'}>
+            <LiveMarketPrices />
+          </div>
+        )}
+      </>
+    );
   };
 
   return (
@@ -333,18 +380,14 @@ function WorkspaceView() {
             </h1>
             <div className="flex items-center gap-1.5 sm:gap-2 mt-0.5">
               <span className="text-[7px] sm:text-[9px] text-slate-500 font-mono">
-                {pricesStreaming
-                  ? 'Yahoo Finance · live quote feed (matches Google)'
-                  : market.statusMessage}
+                {market.statusMessage}
               </span>
-              {mounted && time ? (
-                <span className="text-[8px] text-slate-600 font-mono" suppressHydrationWarning>{time}</span>
-              ) : null}
+              {mounted ? <DashboardClock /> : null}
             </div>
           </div>
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             {mounted && !isAdmin && session ? (() => {
-              const remaining = Math.max(0, session.expiresAt - now);
+              const remaining = Math.max(0, session.expiresAt - guestNow);
               const h = Math.floor(remaining / 3600000);
               const m = Math.floor((remaining % 3600000) / 60000);
               const s = Math.floor((remaining % 60000) / 1000);

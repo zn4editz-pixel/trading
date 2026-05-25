@@ -6,6 +6,8 @@ import type { GeopoliticalImpact } from './geoPoliticalMap';
 
 export interface MacroShockEvent {
   detectedAt: number;
+  /** When the news article was published (not when we detected it). */
+  newsPublishedAt: number;
   source: string;
   headline: string;
   impacts: GeopoliticalImpact[];
@@ -14,17 +16,46 @@ export interface MacroShockEvent {
   safeHavenTickers: string[];
   bullishTickers: string[];
   active: boolean;
+  region?: 'INDIAN' | 'INTERNATIONAL';
 }
 
 let currentShock: MacroShockEvent | null = null;
 let shockStartTime = 0;
-const SHOCK_DURATION_MS = 30 * 60 * 1000; // 30 minutes before auto-expiry
+const SHOCK_SESSION_MS = 30 * 60 * 1000; // hide 30 minutes after last activation
+const MACRO_NEWS_MAX_AGE_MS = 8 * 60 * 60 * 1000; // article must be < 8 hours old
 let subscribers: Array<(event: MacroShockEvent | null) => void> = [];
+const DISMISS_KEY = 'macro-shock-dismissed-headline';
+
+export function isMacroDismissed(headline: string): boolean {
+  if (typeof window === 'undefined' || !headline) return false;
+  try {
+    return sessionStorage.getItem(DISMISS_KEY) === headline;
+  } catch {
+    return false;
+  }
+}
+
+export function dismissMacroShock(headline?: string): void {
+  if (typeof window !== 'undefined' && headline) {
+    try { sessionStorage.setItem(DISMISS_KEY, headline); } catch { /* ignore */ }
+  }
+  clearMacroShock();
+}
 
 export function getCurrentShock(): MacroShockEvent | null {
-  // Auto-expire after 30 minutes
-  if (currentShock && Date.now() - shockStartTime > SHOCK_DURATION_MS) {
+  if (!currentShock) return null;
+  const now = Date.now();
+  if (now - currentShock.newsPublishedAt > MACRO_NEWS_MAX_AGE_MS) {
     clearMacroShock();
+    return null;
+  }
+  if (isMacroDismissed(currentShock.headline)) {
+    clearMacroShock();
+    return null;
+  }
+  if (now - shockStartTime > SHOCK_SESSION_MS) {
+    clearMacroShock();
+    return null;
   }
   return currentShock;
 }
@@ -49,9 +80,43 @@ export function fireMacroShock(
   headline: string,
   impacts: GeopoliticalImpact[],
   forcedRegime: 'PANIC' | 'HIGH_VOLATILITY',
+  newsPublishedAt = Date.now(),
+  region?: 'INDIAN' | 'INTERNATIONAL',
 ): MacroShockEvent {
+  const now = Date.now();
+  if (now - newsPublishedAt > MACRO_NEWS_MAX_AGE_MS) {
+    clearMacroShock();
+    return {
+      detectedAt: now,
+      newsPublishedAt,
+      source,
+      headline,
+      impacts,
+      forcedRegime,
+      vetoedTickers: [],
+      safeHavenTickers: [],
+      bullishTickers: [],
+      active: false,
+    };
+  }
+  if (isMacroDismissed(headline)) {
+    clearMacroShock();
+    return {
+      detectedAt: now,
+      newsPublishedAt,
+      source,
+      headline,
+      impacts,
+      forcedRegime,
+      vetoedTickers: [],
+      safeHavenTickers: [],
+      bullishTickers: [],
+      active: false,
+    };
+  }
   const event: MacroShockEvent = {
-    detectedAt: Date.now(),
+    detectedAt: now,
+    newsPublishedAt,
     source,
     headline,
     impacts,
@@ -60,6 +125,7 @@ export function fireMacroShock(
     safeHavenTickers: [...new Set(impacts.flatMap(i => i.safeHavens))],
     bullishTickers: [...new Set(impacts.filter(i => i.action === 'BULLISH').flatMap(i => i.tickers))],
     active: true,
+    region,
   };
 
   currentShock = event;

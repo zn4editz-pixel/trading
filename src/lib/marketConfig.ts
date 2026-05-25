@@ -1,7 +1,9 @@
 // === Single source of truth for all market tickers ===
 
-// NIFTY 50 stocks
-export const NIFTY_TICKERS = [
+import nifty500Symbols from './nifty500Tickers.json';
+
+/** Nifty 50 benchmark names (priority quotes + history + dashboard index card). */
+export const NIFTY_50_TICKERS = [
   'RELIANCE', 'TCS', 'HDFCBANK', 'INFY', 'ICICIBANK', 'SBIN', 'BHARTIARTL', 'ITC',
   'KOTAKBANK', 'LT', 'WIPRO', 'AXISBANK', 'BAJFINANCE', 'MARUTI', 'TITAN', 'ASIANPAINT',
   'NTPC', 'POWERGRID', 'ONGC', 'ADANIENT', 'TATASTEEL', 'ETERNAL', 'IRFC', 'CDSL',
@@ -9,7 +11,27 @@ export const NIFTY_TICKERS = [
   'COALINDIA', 'IOC', 'BPCL', 'EICHERMOT', 'HEROMOTOCO', 'GRASIM',
   'JSWSTEEL', 'HINDALCO', 'TATAMOTORS', 'M&M', 'TATACONSUM', 'HINDUNILVR',
   'NESTLEIND', 'BRITANNIA', 'DIVISLAB', 'DRREDDY', 'CIPLA', 'APOLLOHOSP', 'SHRIRAMFIN',
+] as const;
+
+/** Full Nifty 500 NSE equity universe (~92% of NSE market cap). */
+export const NIFTY_500_TICKERS: string[] = nifty500Symbols as string[];
+
+/** All Indian equities we track (Nifty 500 + any Nifty 50 names not in the CSV). */
+export const INDIAN_EQUITY_TICKERS: string[] = [
+  ...new Set([...NIFTY_50_TICKERS, ...NIFTY_500_TICKERS]),
 ];
+
+/** @deprecated Use INDIAN_EQUITY_TICKERS — kept for backward compatibility. */
+export const NIFTY_TICKERS = INDIAN_EQUITY_TICKERS;
+
+const INDIAN_TICKER_SET = new Set(INDIAN_EQUITY_TICKERS);
+
+export function isIndianTicker(ticker: string): boolean {
+  return INDIAN_TICKER_SET.has(ticker);
+}
+
+export const INDIAN_UNIVERSE_SIZE = INDIAN_EQUITY_TICKERS.length;
+export const INDIAN_UNIVERSE_LABEL = `Nifty 500 (NSE) · ${INDIAN_UNIVERSE_SIZE} stocks`;
 
 // International/US stocks
 export const INTERNATIONAL_TICKERS = [
@@ -20,29 +42,34 @@ export const INTERNATIONAL_TICKERS = [
   'XOM', 'CVX', 'KO', 'PEP', 'MCD', 'GS', 'MS', 'BLK', 'SCHW', 'AXP',
 ];
 
-// Index symbols
-export const INDEX_SYMBOLS = ['^NSEI', '^BSESN', '^GSPC', '^IXIC'];
+// Index symbols (NSE + BSE + US)
+export const INDEX_SYMBOLS = ['^NSEI', '^NSEBANK', '^BSESN', '^GSPC', '^IXIC'];
 export const INDEX_NAMES: Record<string, string> = {
-  '^NSEI': 'NIFTY 50', '^BSESN': 'SENSEX', '^GSPC': 'S&P 500', '^IXIC': 'NASDAQ',
+  '^NSEI': 'NIFTY 50',
+  '^NSEBANK': 'NIFTY BANK',
+  '^BSESN': 'SENSEX',
+  '^GSPC': 'S&P 500',
+  '^IXIC': 'NASDAQ',
 };
 
-// Yahoo Finance symbol mapping (Indian stocks get .NS suffix)
+// Yahoo Finance symbol mapping (Indian stocks get .NS suffix on NSE)
 export function tickerToYahoo(ticker: string): string {
   if (INTERNATIONAL_TICKERS.includes(ticker)) return ticker;
   return `${ticker}.NS`;
 }
 
 const _yahooToTickerMap: Record<string, string> = {};
-for (const t of NIFTY_TICKERS) _yahooToTickerMap[`${t}.NS`] = t;
+for (const t of INDIAN_EQUITY_TICKERS) _yahooToTickerMap[`${t}.NS`] = t;
+for (const t of INTERNATIONAL_TICKERS) _yahooToTickerMap[t] = t;
 
 export function yahooToTicker(yahooSym: string): string {
-  return _yahooToTickerMap[yahooSym] || yahooSym;
+  return _yahooToTickerMap[yahooSym] || yahooSym.replace('.NS', '');
 }
 
-// All tickers combined
-export const ALL_TICKERS = [...NIFTY_TICKERS, ...INTERNATIONAL_TICKERS];
+// All tickers combined (Indian Nifty 500 universe + US watchlist)
+export const ALL_TICKERS = [...INDIAN_EQUITY_TICKERS, ...INTERNATIONAL_TICKERS];
 
-// Names for display
+// Names for display (Nifty 50 + common names; others fall back to symbol)
 export const TICKER_NAMES: Record<string, string> = {
   RELIANCE: 'Reliance Industries Ltd',
   TCS: 'Tata Consultancy Services',
@@ -145,7 +172,6 @@ export const TICKER_NAMES: Record<string, string> = {
   AXP: 'American Express Company',
 };
 
-// Name lookup
 export function getTickerName(ticker: string): string {
   return TICKER_NAMES[ticker] || ticker;
 }

@@ -1,9 +1,10 @@
 'use client';
 
-import { isEliteSource } from './eliteSources';
-import { matchGeopoliticalEvent, getMacroShockSeverity } from './geoPoliticalMap';
-import { fireMacroShock, clearMacroShock, getCurrentShock } from './macroInterruptHandler';
+import { isTier1MacroSource } from './eliteSources';
+import { matchAllMacroEvents, getMacroShockSeverity } from './geoPoliticalMap';
+import { fireMacroShock, clearMacroShock, getCurrentShock, isMacroDismissed } from './macroInterruptHandler';
 import type { EngineMacroShock } from './engineState';
+import { isMacroShockFresh } from './llmNewsPipeline';
 
 export interface ServerMacroPayload {
   active: boolean;
@@ -19,16 +20,26 @@ export function applyServerMacroShock(payload: ServerMacroPayload): void {
   }
 
   const d = payload.detail;
-  const impacts = matchGeopoliticalEvent(d.headline);
-  const regime = d.forcedRegime || (impacts.length > 0 ? getMacroShockSeverity(impacts) : 'HIGH_VOLATILITY');
-  const tier1Source = /^@/.test(d.source) || isEliteSource(d.source);
-
-  if (impacts.length > 0 && tier1Source) {
-    fireMacroShock(d.source, d.headline, impacts, regime);
+  if (!isMacroShockFresh(d) || isMacroDismissed(d.headline)) {
+    clearMacroShock();
     return;
   }
 
-  if (d.impactIds?.includes('llm-emergency') && tier1Source) {
-    fireMacroShock(d.source, d.headline, impacts, regime);
+  const newsTs = d.newsTimestamp ?? d.detectedAt ?? Date.now();
+  const impacts = matchAllMacroEvents(d.headline);
+  const regime = d.forcedRegime || (impacts.length > 0 ? getMacroShockSeverity(impacts) : 'HIGH_VOLATILITY');
+  const tier1Source = /^@/.test(d.source) || isTier1MacroSource(d.source);
+  const indiaMacro = d.region === 'INDIAN' || impacts.some(i => i.id.startsWith('india-'));
+  const indiaEmergency = d.impactIds?.some(id => id.startsWith('india-'));
+
+  const region = d.region ?? (indiaMacro ? 'INDIAN' : 'INTERNATIONAL');
+
+  if (impacts.length > 0 && (tier1Source || indiaMacro)) {
+    fireMacroShock(d.source, d.headline, impacts, regime, newsTs, region);
+    return;
+  }
+
+  if ((d.impactIds?.includes('llm-emergency') || indiaEmergency) && (tier1Source || d.region === 'INDIAN')) {
+    fireMacroShock(d.source, d.headline, impacts, regime, newsTs, region);
   }
 }

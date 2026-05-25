@@ -1,4 +1,5 @@
 import type { ConnectionStatus } from '@/lib/MarketDataContext';
+import type { MarketPhase } from '@/lib/exchangeHours';
 
 export interface FeedStatusDisplay {
   label: string;
@@ -10,6 +11,7 @@ export interface FeedStatusDisplay {
 export function getFeedStatusDisplay(
   connectionStatus: ConnectionStatus,
   pricesStreaming: boolean,
+  phase?: MarketPhase,
 ): FeedStatusDisplay {
   if (connectionStatus === 'disconnected') {
     return {
@@ -19,10 +21,13 @@ export function getFeedStatusDisplay(
     };
   }
   if (pricesStreaming) {
+    const extended = phase === 'EXTENDED';
     return {
-      label: 'LIVE',
-      dotClass: 'bg-emerald-500 animate-pulse',
-      badgeClass: 'text-emerald-400 bg-emerald-950/30 border-emerald-900/50',
+      label: extended ? 'PRE/POST LIVE' : 'LIVE',
+      dotClass: extended ? 'bg-orange-500 animate-pulse' : 'bg-emerald-500 animate-pulse',
+      badgeClass: extended
+        ? 'text-orange-400 bg-orange-950/30 border-orange-900/50'
+        : 'text-emerald-400 bg-emerald-950/30 border-emerald-900/50',
     };
   }
   return {

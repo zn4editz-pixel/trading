@@ -1,7 +1,7 @@
 import { getEngineState } from '@/lib/engineState';
 import { fetchQuotesFromYahoo } from '@/lib/quoteFetcher';
 import { ensureBackgroundEngine } from '@/lib/ensureEngine';
-import { NIFTY_TICKERS, INDEX_SYMBOLS, tickerToYahoo } from '@/lib/marketConfig';
+import { INDIAN_EQUITY_TICKERS, INDEX_SYMBOLS } from '@/lib/marketConfig';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';

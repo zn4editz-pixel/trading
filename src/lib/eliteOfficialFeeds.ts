@@ -10,7 +10,8 @@
  * Items are tagged with the handle as `source` (e.g. `@FederalReserve`) so macro / elite rules apply.
  */
 
-import { ELITE_TWITTER_HANDLES } from './eliteSources';
+import { ELITE_TWITTER_HANDLES, INDIAN_ELITE_HANDLES } from './eliteSources';
+import { googleNewsIndiaRss } from './indianMacro';
 
 export type EliteFeedEntry = {
   handle: string;
@@ -42,6 +43,18 @@ export const ELITE_OFFICIAL_FEEDS: EliteFeedEntry[] = [
     url: 'https://www.defense.gov/DesktopModules/ArticleCS/RSS.ashx?ContentType=1&Site=945&max=20',
     skipTitles: ['Department of War', 'U.S. Department of Defense'],
   },
+  // India tier-1 macro authorities (Google News + official domains)
+  { handle: '@RBI', url: googleNewsIndiaRss('site:rbi.org.in when:3d'), skipTitles: ['Google News'] },
+  { handle: '@SEBI_India', url: googleNewsIndiaRss('site:sebi.gov.in when:3d'), skipTitles: ['Google News'] },
+  { handle: '@PIB_India', url: googleNewsIndiaRss('site:pib.gov.in economy OR stock market when:3d'), skipTitles: ['Google News'] },
+];
+
+/** Indian macro desk feeds (not @handles — tagged as source name for elite rules). */
+export const INDIAN_MACRO_RSS_FEEDS: { url: string; source: string; skip: string[] }[] = [
+  { url: googleNewsIndiaRss('RBI OR SEBI OR Nifty OR Sensex OR FII OR rupee when:1d'), source: 'Google News India', skip: ['Google News'] },
+  { url: 'https://economictimes.indiatimes.com/markets/rssfeeds/1977021501.cms', source: 'Economic Times', skip: ['Economic Times'] },
+  { url: 'https://www.livemint.com/rss/markets', source: 'Livemint', skip: ['mint'] },
+  { url: 'https://www.moneycontrol.com/rss/MCtopnews.xml', source: 'Moneycontrol', skip: ['Moneycontrol'] },
 ];
 
 /** Handles covered by ELITE_OFFICIAL_FEEDS (for docs / health). */
@@ -51,5 +64,5 @@ export function eliteHandlesCovered(): string[] {
 
 export function eliteHandlesMissing(): string[] {
   const covered = new Set(eliteHandlesCovered());
-  return ELITE_TWITTER_HANDLES.filter(h => !covered.has(h));
+  return [...ELITE_TWITTER_HANDLES, ...INDIAN_ELITE_HANDLES].filter(h => !covered.has(h));
 }

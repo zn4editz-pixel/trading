@@ -16,7 +16,11 @@ export interface EngineMacroShock {
   headline: string;
   forcedRegime: 'PANIC' | 'HIGH_VOLATILITY';
   detectedAt: number;
+  /** Original article publish time (for freshness checks). */
+  newsTimestamp?: number;
   impactIds: string[];
+  /** Primary market context for this shock. */
+  region?: 'INDIAN' | 'INTERNATIONAL';
 }
 
 export interface EngineHealth {

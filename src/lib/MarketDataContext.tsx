@@ -1,16 +1,17 @@
 'use client';
-import React, { createContext, useContext, useState, useEffect, useRef, useCallback } from 'react';
+import React, { createContext, useContext, useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { type OHLC } from '@/lib/technicalAnalysis';
-import { NIFTY_TICKERS, INTERNATIONAL_TICKERS, yahooToTicker, INDEX_NAMES, tickerToYahoo } from '@/lib/marketConfig';
+import { NIFTY_50_TICKERS, INDIAN_EQUITY_TICKERS, INTERNATIONAL_TICKERS, yahooToTicker, INDEX_NAMES, tickerToYahoo } from '@/lib/marketConfig';
 import type { MarketSummary } from '@/lib/exchangeHours';
 import { getMarketSummary, STATIC_MARKET_PLACEHOLDER } from '@/lib/exchangeHours';
 import { isSymbolFrozen } from '@/lib/exchangeHours';
 
 const PRICE_EPS_RATIO = 0.00005;
 
-function priceMoved(a: number, b: number): boolean {
+function priceMoved(a: number, b: number, streaming = false): boolean {
   if (a <= 0 || b <= 0) return a !== b;
-  return Math.abs(a - b) / a > PRICE_EPS_RATIO;
+  const eps = streaming ? 0.00012 : PRICE_EPS_RATIO;
+  return Math.abs(a - b) / a > eps;
 }
 
 export interface QuoteData {
@@ -38,11 +39,11 @@ interface ApiQuotesPayload {
 }
 
 const YAHOO_TO_TICKER: Record<string, string> = {};
-for (const t of NIFTY_TICKERS) YAHOO_TO_TICKER[`${t}.NS`] = t;
+for (const t of INDIAN_EQUITY_TICKERS) YAHOO_TO_TICKER[`${t}.NS`] = t;
 for (const t of INTERNATIONAL_TICKERS) YAHOO_TO_TICKER[t] = t;
 
 const TICKER_TO_YAHOO: Record<string, string> = {};
-for (const t of NIFTY_TICKERS) TICKER_TO_YAHOO[t] = `${t}.NS`;
+for (const t of INDIAN_EQUITY_TICKERS) TICKER_TO_YAHOO[t] = `${t}.NS`;
 for (const t of INTERNATIONAL_TICKERS) TICKER_TO_YAHOO[t] = t;
 
 export type ConnectionStatus = 'live' | 'stale' | 'disconnected';
@@ -110,10 +111,11 @@ export function MarketDataProvider({ children }: { children: React.ReactNode }) 
   useEffect(() => {
     if (historyFetched.current) return;
     historyFetched.current = true;
-    const allTickers = [...new Set([...Object.keys(YAHOO_TO_TICKER).map(k => YAHOO_TO_TICKER[k]), ...INTERNATIONAL_TICKERS])];
-    const priority = [...NIFTY_TICKERS.slice(0, 15), ...INTERNATIONAL_TICKERS.slice(0, 15)];
-    const rest = allTickers.filter(t => !priority.includes(t));
+    const priority = [...NIFTY_50_TICKERS, ...INTERNATIONAL_TICKERS.slice(0, 12)];
+    const restIndian = INDIAN_EQUITY_TICKERS.filter(t => !priority.includes(t));
     const cache: Record<string, OHLC[]> = {};
+    let restCursor = 0;
+    let restTimer: ReturnType<typeof setInterval> | null = null;
 
     async function fetchOne(ticker: string) {
       const yahooSym = TICKER_TO_YAHOO[ticker];
@@ -138,9 +140,21 @@ export function MarketDataProvider({ children }: { children: React.ReactNode }) 
     (async () => {
       await fetchConcurrent(priority, 4);
       setHistoryLoading(false);
-      await fetchConcurrent(rest, 2);
-      setHistoryCache({ ...cache });
+      const REST_BATCH = 24;
+      restTimer = setInterval(() => {
+        if (restCursor >= restIndian.length) {
+          if (restTimer) clearInterval(restTimer);
+          return;
+        }
+        const batch = restIndian.slice(restCursor, restCursor + REST_BATCH);
+        restCursor += REST_BATCH;
+        void fetchConcurrent(batch, 2);
+      }, 8000);
     })();
+
+    return () => {
+      if (restTimer) clearInterval(restTimer);
+    };
   }, []);
 
   const applyPayload = useCallback((data: ApiQuotesPayload) => {
@@ -149,6 +163,7 @@ export function MarketDataProvider({ children }: { children: React.ReactNode }) 
     const newIndices: Record<string, QuoteData> = {};
     const today = new Date().toISOString().split('T')[0];
     const mktEarly = data.market || getMarketSummary();
+    const streaming = mktEarly.priceTicksExpected;
     let changes = 0;
 
     for (const [yahooSym, info] of Object.entries(data.stocks || {})) {
@@ -162,7 +177,7 @@ export function MarketDataProvider({ children }: { children: React.ReactNode }) 
 
       const frozen = info.frozen ?? isSymbolFrozen(yahooSym, mktEarly);
       const prev = prevPrices.current[ticker];
-      if (prev !== undefined && priceMoved(prev, effectivePrice)) changes++;
+      if (prev !== undefined && priceMoved(prev, effectivePrice, streaming)) changes++;
       if (frozen && prev !== undefined && !priceMoved(prev, effectivePrice)) {
         continue;
       }
@@ -209,7 +224,7 @@ export function MarketDataProvider({ children }: { children: React.ReactNode }) 
       const key = yahooSym;
       const frozenIdx = info.frozen ?? isSymbolFrozen(yahooSym, mktEarly);
       const prev = prevPrices.current[key];
-      if (prev !== undefined && priceMoved(prev, info.price)) changes++;
+      if (prev !== undefined && priceMoved(prev, info.price, streaming)) changes++;
       if (frozenIdx && prev !== undefined && !priceMoved(prev, info.price)) continue;
       newIndices[key] = {
         price: info.price, change: info.change || 0, changePercent: info.changePercent || 0,
@@ -301,19 +316,25 @@ export function MarketDataProvider({ children }: { children: React.ReactNode }) 
   }, [applyPayload]);
 
   useEffect(() => {
-    let timer: ReturnType<typeof setInterval>;
-    const pollMs = () => (document.hidden ? 2500 : 1000);
-    const tick = () => fetchQuotes();
-    tick();
-    timer = setInterval(tick, pollMs());
-    const marketTimer = setInterval(() => setMarket(getMarketSummary()), 15_000);
-    const onVisChange = () => {
-      clearInterval(timer);
-      timer = setInterval(tick, pollMs());
+    let pollTimer: ReturnType<typeof setInterval>;
+    const pollMs = () => {
+      if (document.hidden) return 2500;
+      return getMarketSummary().priceTicksExpected ? 800 : 1200;
     };
+    const reschedulePoll = () => {
+      clearInterval(pollTimer);
+      pollTimer = setInterval(() => fetchQuotes(), pollMs());
+    };
+    fetchQuotes();
+    reschedulePoll();
+    const marketTimer = setInterval(() => {
+      setMarket(getMarketSummary());
+      reschedulePoll();
+    }, 5000);
+    const onVisChange = () => reschedulePoll();
     document.addEventListener('visibilitychange', onVisChange);
     return () => {
-      clearInterval(timer);
+      clearInterval(pollTimer);
       clearInterval(marketTimer);
       document.removeEventListener('visibilitychange', onVisChange);
     };
@@ -354,11 +375,16 @@ export function MarketDataProvider({ children }: { children: React.ReactNode }) 
     return hl ? { high: hl.high, low: hl.low } : undefined;
   }, []);
 
+  const contextValue = useMemo(() => ({
+    stocks, indices, getStock, getIndex, getHistory, getSessionHL,
+    isLive, pricesStreaming, connectionStatus, historyLoading, market, lastFetchAt, dataVersion, priceChangeCount, feedPulse,
+  }), [
+    stocks, indices, getStock, getIndex, getHistory, getSessionHL,
+    isLive, pricesStreaming, connectionStatus, historyLoading, market, lastFetchAt, dataVersion, priceChangeCount, feedPulse,
+  ]);
+
   return (
-    <MarketContext.Provider value={{
-      stocks, indices, getStock, getIndex, getHistory, getSessionHL,
-      isLive, pricesStreaming, connectionStatus, historyLoading, market, lastFetchAt, dataVersion, priceChangeCount, feedPulse,
-    }}>
+    <MarketContext.Provider value={contextValue}>
       {children}
     </MarketContext.Provider>
   );

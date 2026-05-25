@@ -1,6 +1,7 @@
 import type { ClassifiedNewsItem, EngineMacroShock } from './engineState';
-import { isEliteSource } from './eliteSources';
-import { matchGeopoliticalEvent, getMacroShockSeverity } from './geoPoliticalMap';
+import { isEliteSource, isIndianEliteSource, isTier1MacroSource } from './eliteSources';
+import { matchAllMacroEvents, getMacroShockSeverity } from './geoPoliticalMap';
+import { headlineSuggestsIndia } from './indianMacro';
 import { analyzeNewsWithLLM, isLLMConfigured } from './llmIntegration';
 import { ALL_TICKERS } from './marketConfig';
 
@@ -23,20 +24,43 @@ function isBreakingHeadline(headline: string): boolean {
 function priorityScore(item: ClassifiedNewsItem): number {
   let score = item.impactScore;
   if (isEliteSource(item.source)) score += 25;
+  if (isIndianEliteSource(item.source)) score += 22;
+  if (item.region === 'INDIAN') score += 12;
   if (isBreakingHeadline(item.headline)) score += 20;
   if (item.llmUrgency) score += item.llmUrgency * 0.3;
   return score;
 }
 
+function isTier1MacroItem(item: ClassifiedNewsItem): boolean {
+  if (isTier1MacroSource(item.source)) return true;
+  if (item.region === 'INDIAN' && (item.llmUrgency ?? 0) >= 72) return true;
+  if ((item.llmUrgency ?? 0) >= 85) return true;
+  return false;
+}
+
+const INDIA_SHOCK_PHRASES = [
+  'nifty crash', 'sensex crash', 'circuit breaker', 'rbi emergency', 'fii outflow',
+  'fpi outflow', 'rupee record low', 'sebi ban', 'market halt',
+];
+
 export async function enrichNewsWithLLM(items: ClassifiedNewsItem[]): Promise<ClassifiedNewsItem[]> {
   if (!isLLMConfigured() || items.length === 0) return items;
 
   const sorted = [...items].sort((a, b) => priorityScore(b) - priorityScore(a));
-  const toAnalyze = sorted.slice(0, 10);
+  const indianFirst = [
+    ...sorted.filter(i => i.region === 'INDIAN'),
+    ...sorted.filter(i => i.region !== 'INDIAN'),
+  ];
+  const toAnalyze = indianFirst.slice(0, 12);
 
   await Promise.all(toAnalyze.map(async (item) => {
     try {
-      const analysis = await analyzeNewsWithLLM(item.headline, item.source, item.tickers);
+      const analysis = await analyzeNewsWithLLM(
+        item.headline,
+        item.source,
+        item.tickers,
+        item.region === 'INDIAN' ? 'INDIAN' : 'INTERNATIONAL',
+      );
       if (!analysis) return;
       item.llmAnalyzed = true;
       item.llmReasoning = analysis.reasoning;
@@ -53,37 +77,68 @@ export async function enrichNewsWithLLM(items: ClassifiedNewsItem[]): Promise<Cl
   return items;
 }
 
+/** Only treat news this fresh as a live macro shock (not days-old RSS). */
+export const MACRO_NEWS_MAX_AGE_MS = 8 * 60 * 60 * 1000; // 8 hours
+
+function isFreshNewsItem(item: ClassifiedNewsItem, now = Date.now()): boolean {
+  if (!item.timestamp || item.timestamp <= 0) return false;
+  return now - item.timestamp <= MACRO_NEWS_MAX_AGE_MS;
+}
+
+export function isMacroShockFresh(macro: EngineMacroShock | null | undefined, now = Date.now()): boolean {
+  if (!macro?.active || !macro.headline) return false;
+  const ts = macro.newsTimestamp;
+  if (!ts || ts <= 0) return false;
+  return now - ts <= MACRO_NEWS_MAX_AGE_MS;
+}
+
 export function detectMacroFromNews(items: ClassifiedNewsItem[]): EngineMacroShock | null {
-  for (const item of items) {
-    const impacts = matchGeopoliticalEvent(item.headline, item.summary);
-    const tier1 = isEliteSource(item.source) || (item.llmUrgency ?? 0) >= 85;
-    const breakingElite = isEliteSource(item.source) && isBreakingHeadline(item.headline);
-    if (impacts.length > 0 && (tier1 || breakingElite)) {
+  const now = Date.now();
+  const sorted = [...items].sort((a, b) => b.timestamp - a.timestamp);
+
+  for (const item of sorted) {
+    if (!isFreshNewsItem(item, now)) continue;
+    const impacts = matchAllMacroEvents(item.headline, item.summary);
+    const tier1 = isTier1MacroItem(item);
+    const breakingElite = isTier1MacroSource(item.source) && isBreakingHeadline(item.headline);
+    const indiaMacro = item.region === 'INDIAN' && impacts.some(i => i.id.startsWith('india-'));
+    if (impacts.length > 0 && (tier1 || breakingElite || indiaMacro)) {
       const regime = getMacroShockSeverity(impacts);
       item.macroEventId = impacts[0].id;
+      const region = item.region === 'INDIAN' || impacts.some(i => i.id.startsWith('india-'))
+        ? 'INDIAN' as const
+        : 'INTERNATIONAL' as const;
       return {
         active: true,
         source: item.source,
         headline: item.headline,
         forcedRegime: regime,
-        detectedAt: Date.now(),
+        detectedAt: now,
+        newsTimestamp: item.timestamp,
         impactIds: impacts.map(i => i.id),
+        region,
       };
     }
   }
 
-  for (const item of items) {
-    if (!isEliteSource(item.source) && (item.llmUrgency ?? 0) < 85) continue;
+  for (const item of sorted) {
+    if (!isFreshNewsItem(item, now)) continue;
+    if (!isTier1MacroItem(item)) continue;
     const lower = item.headline.toLowerCase();
     const shockWords = ['war', 'invasion', 'nuclear', 'emergency', 'default', 'sanctions', 'crash', 'collapse'];
-    if (shockWords.some(w => lower.includes(w))) {
+    const indiaShock = item.region === 'INDIAN' && INDIA_SHOCK_PHRASES.some(p => lower.includes(p));
+    if (shockWords.some(w => lower.includes(w)) || indiaShock) {
       return {
         active: true,
         source: item.source,
         headline: item.headline,
         forcedRegime: 'HIGH_VOLATILITY',
-        detectedAt: Date.now(),
-        impactIds: ['llm-emergency'],
+        detectedAt: now,
+        newsTimestamp: item.timestamp,
+        impactIds: [indiaShock ? 'india-emergency' : 'llm-emergency'],
+        region: item.region === 'INDIAN' || headlineSuggestsIndia(item.headline, item.summary)
+          ? 'INDIAN' as const
+          : 'INTERNATIONAL' as const,
       };
     }
   }
@@ -97,7 +152,7 @@ export async function processNewsPipeline(raw: ClassifiedNewsItem[]): Promise<{
   llmEnhanced: number;
 }> {
   for (const item of raw) {
-    item.isElite = isEliteSource(item.source);
+    item.isElite = isEliteSource(item.source) || isIndianEliteSource(item.source);
   }
 
   const items = await enrichNewsWithLLM(raw);

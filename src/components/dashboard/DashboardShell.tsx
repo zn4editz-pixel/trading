@@ -1,5 +1,5 @@
 'use client';
-import React, { Suspense, useEffect, useState } from 'react';
+import React, { Suspense, useEffect, useState, useTransition } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { MarketDataProvider } from '@/lib/MarketDataContext';
 import MarketStatusBar from '@/components/MarketStatusBar';
@@ -18,7 +18,8 @@ const NAV_ITEMS: { key: string; label: string; icon: IconName }[] = [
 function Sidebar({ collapsed, onToggle }: { collapsed: boolean; onToggle: () => void }) {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const activeView = searchParams.get('view') || 'workspace';
+  const activeView = searchParams.get('view') || 'overview';
+  const [, startNav] = useTransition();
 
   return (
     <>
@@ -46,11 +47,11 @@ function Sidebar({ collapsed, onToggle }: { collapsed: boolean; onToggle: () => 
         {NAV_ITEMS.map(item => (
           <button
             key={item.key}
-            onClick={() => router.push(`/dashboard?view=${item.key}`)}
+            onClick={() => startNav(() => router.push(`/dashboard?view=${item.key === 'workspace' ? 'overview' : item.key}`, { scroll: false }))}
             className={`w-full text-left rounded-lg transition-all duration-200 flex items-center gap-2 ${
               collapsed ? 'justify-center px-2 py-2' : 'px-3 py-2'
             } ${
-              activeView === item.key
+              activeView === item.key || (item.key === 'workspace' && (activeView === 'overview' || !searchParams.get('view')))
                 ? 'bg-slate-800/50 text-emerald-400 border border-slate-700/50 font-medium'
                 : 'text-slate-400 hover:text-white hover:bg-slate-800/20'
             }`}

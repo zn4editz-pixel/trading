@@ -1,5 +1,5 @@
 'use client';
-import { useMacroShock, clearMacroShock, type MacroShockEvent } from '@/lib/macroInterruptHandler';
+import { useMacroShock, dismissMacroShock, type MacroShockEvent } from '@/lib/macroInterruptHandler';
 import { TerminalIcon } from '@/components/icons/TerminalIcons';
 
 const severityColor = (regime: string) =>
@@ -24,12 +24,21 @@ function ShockDetails({ event }: { event: MacroShockEvent }) {
   );
 }
 
+function formatNewsAge(newsPublishedAt: number): string {
+  const mins = Math.floor((Date.now() - newsPublishedAt) / 60000);
+  if (mins < 1) return 'just now';
+  if (mins < 60) return `${mins}m ago`;
+  const hrs = Math.floor(mins / 60);
+  return `${hrs}h ago`;
+}
+
 export default function MacroShockBanner() {
   const shock = useMacroShock();
 
   if (!shock || !shock.active) return null;
 
   const isPanic = shock.forcedRegime === 'PANIC';
+  const newsAge = formatNewsAge(shock.newsPublishedAt);
 
   return (
     <div
@@ -47,6 +56,12 @@ export default function MacroShockBanner() {
               <span className={`text-[9px] font-mono font-bold px-2 py-0.5 rounded-full border ${isPanic ? 'bg-red-950/50 border-red-400/30 text-red-300' : 'bg-orange-950/50 border-orange-400/30 text-orange-300'}`}>
                 {shock.forcedRegime}
               </span>
+              {shock.region === 'INDIAN' && (
+                <span className="text-[8px] font-mono font-bold px-2 py-0.5 rounded-full border bg-orange-950/40 border-orange-400/30 text-orange-200">
+                  NSE / India
+                </span>
+              )}
+              <span className="text-[8px] font-mono text-red-200/60">{newsAge}</span>
             </div>
             <div className="mt-1.5 flex items-start gap-2">
               <span className="text-[11px] font-mono text-red-100 font-bold">[{shock.source}]</span>
@@ -70,7 +85,7 @@ export default function MacroShockBanner() {
             <ShockDetails event={shock} />
           </div>
           <button
-            onClick={clearMacroShock}
+            onClick={() => dismissMacroShock(shock.headline)}
             className="ml-4 text-red-200/50 hover:text-red-100 text-[18px] leading-none flex-shrink-0"
             title="Dismiss alert"
           >

@@ -89,25 +89,34 @@ export async function analyzeNewsWithLLM(
   headline: string,
   source: string,
   tickers: string[],
+  marketFocus: 'INDIAN' | 'INTERNATIONAL' | 'BOTH' = 'BOTH',
 ): Promise<LLMNewsAnalysis | null> {
-  const cacheKey = `${source}|${headline.slice(0, 60)}`;
+  const cacheKey = `${marketFocus}|${source}|${headline.slice(0, 60)}`;
   const cached = analysisCache.get(cacheKey);
   if (cached && Date.now() - cached.cachedAt < CACHE_TTL) return cached.result;
 
-  const systemPrompt = `You are a senior macro trading desk analyst monitoring breaking news, verified geopolitical events, and market-moving headlines (Reuters, Bloomberg, central banks, wars, sanctions, emergencies).
-Analyze impact on Indian (NSE) and US equities. Return ONLY valid JSON:
+  const indiaFirst = marketFocus === 'INDIAN'
+    ? `PRIMARY focus: Indian markets (NSE Nifty 50, Bank Nifty, NSE stocks). Cover RBI/SEBI/MPC, rupee (INR), FII/FPI flows, Union Budget, Nifty/Sensex moves, sector impact on banking (HDFCBANK, ICICIBANK, SBIN), IT (TCS, INFY), energy (RELIANCE, ONGC), and ADR spillover only if relevant.`
+    : marketFocus === 'INTERNATIONAL'
+      ? 'PRIMARY focus: US/global equities; mention India only if directly affected.'
+      : 'Analyze BOTH Indian (NSE: Nifty, Bank Nifty, large caps) and US equities with equal rigor.';
+
+  const systemPrompt = `You are a senior macro trading desk analyst for a dual-market quant platform (India NSE + US).
+${indiaFirst}
+Sources include RBI (@RBI), SEBI, Moneycontrol, Economic Times, Reuters, Fed, and geopolitical wires.
+Return ONLY valid JSON:
 {
   "sentiment": "BULLISH" | "BEARISH" | "NEUTRAL",
   "sentimentScore": 0-100,
-  "affectedTickers": ["RELIANCE","AAPL","etc"],
+  "affectedTickers": ["RELIANCE","HDFCBANK","NIFTY","AAPL","etc"],
   "impactLevel": "HIGH" | "MODERATE" | "LOW",
-  "reasoning": "2-3 sentences: what happened, who is affected, trading implication",
+  "reasoning": "2-3 sentences: what happened, NSE/US impact, trading implication for Indian session",
   "keyEntities": ["entities"],
   "urgency": 0-100
 }
-Use urgency 80+ for wars, sanctions, Fed surprises, crashes, pandemics, defaults.`;
+Use urgency 80+ for: wars, sanctions, Fed/RBI surprises, Nifty/Sensex crash, circuit breaker, FII outflow, rupee crisis, SEBI action, pandemic, defaults.`;
 
-  const userPrompt = `News source: ${source}\nHeadline: ${headline}\nKnown related tickers: ${tickers.join(', ') || 'none'}`;
+  const userPrompt = `Market focus: ${marketFocus}\nNews source: ${source}\nHeadline: ${headline}\nKnown related tickers: ${tickers.join(', ') || 'none'}`;
 
   const { content, error } = await callLLM(systemPrompt, userPrompt, 250);
   if (!content) {

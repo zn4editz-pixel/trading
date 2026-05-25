@@ -1,5 +1,5 @@
 'use client';
-import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useRef, useMemo, useCallback, useTransition } from 'react';
 import { useMarketData, type QuoteData } from '@/lib/MarketDataContext';
 import { calculateIndicators, generateMLPrediction, ensureMLModel, detectSmartMoney, detectRegime, computeDailyWeeklyPrediction, computeHourlyPrediction, assessMarketCondition, buildCandleHistory, type OHLC, type TAIndicators, type PredictionScore, type DailyWeeklyPrediction, type HourlyPrediction, type MarketCondition } from '@/lib/technicalAnalysis';
 import { classifyTradingStyle, generateAction, generateHoldPeriod, generateCatalyst, type StrategyRecommendation, type TradingStyle } from '@/lib/tradingStrategies';
@@ -11,11 +11,16 @@ import { getCurrentShock } from '@/lib/macroInterruptHandler';
 import { applyServerMacroShock } from '@/lib/macroSync';
 import { getFeedStatusDisplay } from '@/lib/feedStatus';
 import { AI_MODULE_TABS, TerminalIcon, type AIModuleKey } from '@/components/icons/TerminalIcons';
+import { ModulePanel } from '@/components/ai/ModulePanel';
+import LiveTickerPrice, { tickerCurrency } from '@/components/LiveTickerPrice';
+import StockPulsePanel from '@/components/StockPulse/StockPulsePanel';
+import type { MultibaggerPick } from '@/lib/stockPulse/types';
+import { useThrottledValue } from '@/lib/useThrottledValue';
 
 interface NewsItem { id: string; timestamp: string; source: string; region: string; headline: string; sentiment: string; impactScore: number; }
 
 
-import { INTERNATIONAL_TICKERS, ALL_TICKERS, getTickerName } from '@/lib/marketConfig';
+import { INTERNATIONAL_TICKERS, ALL_TICKERS, NIFTY_50_TICKERS, INDIAN_EQUITY_TICKERS, INDIAN_UNIVERSE_LABEL, getTickerName } from '@/lib/marketConfig';
 import { addNewsEvents, getNewsFeed, getAggregatedSentiment } from '@/lib/newsStore';
 import { getMarketSession, getSessionTradingSignal, getDayOfWeekSignal, computeOvernightGap, interpretOvernightGap } from '@/lib/marketSession';
 import { classifyRegime, getRegimeRecommendation } from '@/lib/regimeClassifier';
@@ -25,11 +30,22 @@ import { useAIWorker, type WorkerResult } from '@/lib/useAIWorker';
 import { useModelWorker, type ModelWorkerResult } from '@/lib/useModelWorker';
 import { getModel, loadModels, saveModels } from '@/lib/mlEngine';
 
-const PREDICTION_TICKERS = ALL_TICKERS.map(t => ({
-  ticker: t,
-  name: getTickerName(t),
-  timeframe: INTERNATIONAL_TICKERS.includes(t) ? '3-6 months' : '6-12 months',
-}));
+const INTERNATIONAL_PREDICT = INTERNATIONAL_TICKERS.slice(0, 15);
+const PREDICT_ROTATE_BATCH = 48;
+
+function buildPredictionTickerMeta(ticker: string) {
+  return {
+    ticker,
+    name: getTickerName(ticker),
+    timeframe: INTERNATIONAL_TICKERS.includes(ticker) ? '3-6 months' : '6-12 months',
+  };
+}
+
+/** Nifty 50 + US core — always analyzed each cycle. */
+const PREDICTION_CORE_TICKERS = [
+  ...NIFTY_50_TICKERS,
+  ...INTERNATIONAL_PREDICT,
+].map(buildPredictionTickerMeta);
 
 const ALL_SCAN_TICKERS = ALL_TICKERS;
 
@@ -101,6 +117,8 @@ function computeSignalConfidence(ta: TAIndicators | null, baseConf: number): num
 }
 
 const PREDICTION_INTERVAL = 60000;
+const STOCKS_THROTTLE_MS = 4000;
+const DAILY_SCAN_TICKERS = [...NIFTY_50_TICKERS, ...INTERNATIONAL_PREDICT];
 
 function getMaxMonths(timeframe: string): number {
   const match = timeframe.match(/(\d+)/g);
@@ -112,14 +130,30 @@ function isShortHorizon(timeframe: string): boolean {
   return getMaxMonths(timeframe) <= 6;
 }
 
-export default function AIAnalyticsHub({ marketMode }: { marketMode: 'INDIAN' | 'INTERNATIONAL' }) {
-  const { stocks, indices, connectionStatus, pricesStreaming, getHistory, getSessionHL, historyLoading } = useMarketData();
-  const feed = getFeedStatusDisplay(connectionStatus, pricesStreaming);
+export default function AIAnalyticsHub({
+  marketMode,
+  isActive = true,
+}: {
+  marketMode: 'INDIAN' | 'INTERNATIONAL';
+  /** When false (dashboard on another view), pause heavy TA/news work but keep state warm. */
+  isActive?: boolean;
+}) {
+  const { stocks, indices, connectionStatus, pricesStreaming, market, getHistory, getSessionHL, historyLoading } = useMarketData();
+  const throttledStocks = useThrottledValue(stocks, STOCKS_THROTTLE_MS);
+  const feed = getFeedStatusDisplay(connectionStatus, pricesStreaming, market.phase);
   const [activeModule, setActiveModule] = useState<AIModuleKey>('PREDICTIONS');
+  const [isTabPending, startTabTransition] = useTransition();
+
+  const selectModule = useCallback((key: AIModuleKey) => {
+    startTabTransition(() => setActiveModule(key));
+  }, []);
   const [horizonFilter, setHorizonFilter] = useState<'SHORT' | 'LONG'>('SHORT');
   const [newsFeed, setNewsFeed] = useState<NewsItem[]>([]);
   const [predictions, setPredictions] = useState<(PredictionScore & { name: string; timeframe: string; probability: number })[]>([]);
   const [hiddenGems, setHiddenGems] = useState<{ ticker: string; name: string; currentPrice: number; score: number; ta: TAIndicators | null; hasRealData: boolean }[]>([]);
+  const [multibaggerPicks, setMultibaggerPicks] = useState<MultibaggerPick[]>([]);
+  const [multibaggerLoading, setMultibaggerLoading] = useState(false);
+  const multibaggerFetchedRef = useRef(0);
   const [backtestStats, setBacktestStats] = useState({ accuracy: 0, total: 0 });
   const [taData, setTaData] = useState<Record<string, TAIndicators>>({});
   const [dailyWeeklyMap, setDailyWeeklyMap] = useState<Record<string, DailyWeeklyPrediction>>({});
@@ -137,6 +171,7 @@ export default function AIAnalyticsHub({ marketMode }: { marketMode: 'INDIAN' | 
 
   const lastPredictTimeRef = useRef(0);
   const lastRecordHashRef = useRef('');
+  const predictRotateRef = useRef(0);
 
   const workerTaRef = useRef<Record<string, TAIndicators>>({});
   const workerSmRef = useRef<Record<string, { accumulation: number; distribution: number }>>({});
@@ -177,17 +212,18 @@ export default function AIAnalyticsHub({ marketMode }: { marketMode: 'INDIAN' | 
 
   // Derived: daily recommendations + experience stats
   const dailyRecs = useMemo(() => {
+    if (activeModule !== 'DAILY') return [];
     const priceMap: Record<string, { price: number; name: string }> = {};
-    for (const ticker of ALL_SCAN_TICKERS) {
+    for (const ticker of DAILY_SCAN_TICKERS) {
       const s = stocks[ticker];
       if (s?.price && s.price > 0) priceMap[ticker] = { price: s.price, name: s.name || ticker };
     }
-    const recs = getDailyRecommendations(ALL_SCAN_TICKERS, priceMap, taData, {
+    const recs = getDailyRecommendations(DAILY_SCAN_TICKERS, priceMap, taData, {
       sessionLabel: sessionState.sessionLabel,
       dayOfWeek: sessionState.dayOfWeek,
     });
     return recs.slice(0, 10);
-  }, [stocks, taData, sessionState, learningCounter]);
+  }, [activeModule, stocks, taData, sessionState, learningCounter]);
 
   // Derived: experience stats
   const experienceStats = useMemo(() => {
@@ -197,34 +233,27 @@ export default function AIAnalyticsHub({ marketMode }: { marketMode: 'INDIAN' | 
   }, [learningCounter]);
   const mlModels = useMemo(() => {
     const models: Record<string, MLModel> = {};
-    for (const p of PREDICTION_TICKERS) {
-      const model = getModel(p.ticker);
-      if (model) models[p.ticker] = model;
-    }
-    for (const ticker of ALL_SCAN_TICKERS) {
-      if (models[ticker]) continue;
-      const model = getModel(ticker);
-      if (model) models[ticker] = model;
+    for (const t of PREDICTION_CORE_TICKERS) {
+      const model = getModel(t.ticker);
+      if (model) models[t.ticker] = model;
     }
     return models;
   }, [modelTrainTick]);
 
   // Fire off model training requests to worker for tickers that need it
   useEffect(() => {
-    if (historyLoading) return;
+    if (!isActive || historyLoading) return;
     const now = Date.now();
     const oneDay = 86400000;
     const toTrain: { ticker: string; hist: OHLC[] }[] = [];
-    for (const p of PREDICTION_TICKERS) {
-      if (modelTrainingSentRef.current.has(p.ticker)) continue;
-      const existing = getModel(p.ticker);
-      if (existing && existing.trainedAt > now - oneDay) continue;
-      const hist = getHistory(p.ticker);
-      if (hist && hist.length >= 80) toTrain.push({ ticker: p.ticker, hist });
-    }
-    for (const ticker of ALL_SCAN_TICKERS) {
+    const trainCursor = predictRotateRef.current % Math.max(1, INDIAN_EQUITY_TICKERS.length);
+    const trainBatch = [
+      ...NIFTY_50_TICKERS,
+      ...INDIAN_EQUITY_TICKERS.slice(trainCursor, trainCursor + 12),
+      ...INTERNATIONAL_PREDICT.slice(0, 4),
+    ];
+    for (const ticker of trainBatch) {
       if (modelTrainingSentRef.current.has(ticker)) continue;
-      if (toTrain.some(t => t.ticker === ticker)) continue;
       const existing = getModel(ticker);
       if (existing && existing.trainedAt > now - oneDay) continue;
       const hist = getHistory(ticker);
@@ -240,8 +269,8 @@ export default function AIAnalyticsHub({ marketMode }: { marketMode: 'INDIAN' | 
         modelTrainingSentRef.current.delete(ticker);
       }
     }
-    setTimeout(() => setModelTrainTick(t => t + 1), 0);
-  }, [historyLoading, getHistory, trainInWorker, workerSupported, modelTrainTick]);
+    if (toTrain.length > 0) setModelTrainTick(t => t + 1);
+  }, [historyLoading, getHistory, trainInWorker, workerSupported, isActive]);
 
   // Build AIFullSnapshot from TA indicators for AI learning
   function buildSnapshotFromTA(ta: TAIndicators, price: number, volume: number) {
@@ -267,16 +296,29 @@ export default function AIAnalyticsHub({ marketMode }: { marketMode: 'INDIAN' | 
 
   // Compute predictions on throttle (every 60s) + marketMode/horizonFilter change
   useEffect(() => {
+    if (!isActive) return;
     const now = Date.now();
-    const priceMap = stocks as Record<string, QuoteData>;
-    const hasRealPrices = Object.values(priceMap).some(s => s?.price > 0);
+    const priceMap = throttledStocks as Record<string, QuoteData>;
+    const hasRealPrices =
+      NIFTY_50_TICKERS.some(t => (stocks[t]?.price ?? 0) > 0)
+      || Object.values(indices).some(s => s?.price > 0);
     if (!hasRealPrices) return; // wait for real data before setting timer
     if (now - lastPredictTimeRef.current < PREDICTION_INTERVAL) return;
     lastPredictTimeRef.current = now;
 
     const newTaMap: Record<string, TAIndicators> = {};
 
-    const newPredictions = PREDICTION_TICKERS.map(p => {
+    const coreSet = new Set(PREDICTION_CORE_TICKERS.map(p => p.ticker));
+    const restIndian = INDIAN_EQUITY_TICKERS.filter(t => !coreSet.has(t));
+    const rotStart = predictRotateRef.current % Math.max(1, restIndian.length);
+    predictRotateRef.current = (rotStart + PREDICT_ROTATE_BATCH) % Math.max(1, restIndian.length);
+    const rotating = [...restIndian.slice(rotStart), ...restIndian.slice(0, rotStart)].slice(0, PREDICT_ROTATE_BATCH);
+    const cycleTickers = [
+      ...PREDICTION_CORE_TICKERS,
+      ...rotating.map(buildPredictionTickerMeta),
+    ];
+
+    const newPredictions = cycleTickers.map(p => {
       const hist = getHistory(p.ticker);
       const current = priceMap[p.ticker];
       if (!hist || hist.length < 50 || !current || current.price <= 0) {
@@ -377,7 +419,8 @@ export default function AIAnalyticsHub({ marketMode }: { marketMode: 'INDIAN' | 
     const workerHistories: Record<string, OHLC[]> = {};
     const workerPrices: Record<string, { price: number; volume: number; prevClose: number }> = {};
     const workerSessionHighs: Record<string, { high: number; low: number }> = {};
-    for (const ticker of ALL_SCAN_TICKERS) {
+    const scanTickers = PREDICTION_CORE_TICKERS.map(p => p.ticker);
+    for (const ticker of scanTickers) {
       const price = getPrice(priceMap, ticker, 0);
       if (price <= 0) continue;
       const hist = getHistory(ticker);
@@ -451,7 +494,11 @@ export default function AIAnalyticsHub({ marketMode }: { marketMode: 'INDIAN' | 
 
     // Defer setState + impure operations to microtask (lint: no sync setState in effect)
     queueMicrotask(() => {
-      setPredictions(newPredictions);
+      setPredictions(prev => {
+        const byTicker = new Map(prev.map(p => [p.ticker, p]));
+        for (const p of newPredictions) byTicker.set(p.ticker, p);
+        return Array.from(byTicker.values()).sort((a, b) => b.confidence - a.confidence);
+      });
       resolvePending(priceMap as Record<string, { price: number }>);
       archiveOldResolvedPredictions();
       runAILearningOnResolved();
@@ -504,8 +551,8 @@ export default function AIAnalyticsHub({ marketMode }: { marketMode: 'INDIAN' | 
     setDailyWeeklyMap(newDailyWeekly);
 
     // Assess overall market condition from all stocks with TA
-    const allWithTa = ALL_SCAN_TICKERS.filter(t => newTaMap[t]).map(t => ({ ta: newTaMap[t]! }));
-    setMarketCondition(assessMarketCondition(allWithTa));
+    const allWithTa = scanTickers.filter(t => newTaMap[t]).map(t => ({ ta: newTaMap[t]! }));
+    if (allWithTa.length > 0) setMarketCondition(assessMarketCondition(allWithTa));
 
     setLastUpdated(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }));
 
@@ -604,7 +651,7 @@ export default function AIAnalyticsHub({ marketMode }: { marketMode: 'INDIAN' | 
       }
     }
     });
-  }, [stocks, marketMode, horizonFilter]);
+  }, [throttledStocks, stocks, indices, marketMode, horizonFilter, isActive]);
 
   // AI Learning: analyze resolved predictions on interval
   useEffect(() => {
@@ -616,16 +663,30 @@ export default function AIAnalyticsHub({ marketMode }: { marketMode: 'INDIAN' | 
     return () => clearInterval(timer);
   }, []);
 
+  useEffect(() => {
+    if (!isActive || activeModule !== 'GEMS') return;
+    const now = Date.now();
+    if (now - multibaggerFetchedRef.current < 120_000 && multibaggerPicks.length > 0) return;
+    multibaggerFetchedRef.current = now;
+    setMultibaggerLoading(true);
+    fetch('/api/stock-pulse?action=multibagger&limit=8&batch=28', { cache: 'no-store' })
+      .then(r => r.json())
+      .then(d => { if (d.picks) setMultibaggerPicks(d.picks); })
+      .catch(() => {})
+      .finally(() => setMultibaggerLoading(false));
+  }, [isActive, activeModule, multibaggerPicks.length]);
+
   // Generate dynamic news from real price movements
   const movers = useMemo(() => {
+    if (activeModule !== 'NEWS') return [];
     const list: { ticker: string; pct: number; price: number; name: string }[] = [];
-    for (const [ticker, s] of Object.entries(stocks)) {
+    for (const [ticker, s] of Object.entries(throttledStocks)) {
       if (s.changePercent && Math.abs(s.changePercent) >= 1.0) {
         list.push({ ticker, pct: s.changePercent, price: s.price, name: s.name });
       }
     }
     return list.sort((a, b) => Math.abs(b.pct) - Math.abs(a.pct));
-  }, [stocks]);
+  }, [activeModule, throttledStocks]);
 
   // Per-ticker news sentiment (computed from all stored news)
   const newsSentimentByTicker = useMemo(() => {
@@ -638,6 +699,7 @@ export default function AIAnalyticsHub({ marketMode }: { marketMode: 'INDIAN' | 
   const newsFetchingRef = useRef(false);
   const [newsError, setNewsError] = useState(false);
   useEffect(() => {
+    if (!isActive) return;
     let active = true;
     const doFetch = async () => {
       if (newsFetchingRef.current) return;
@@ -694,7 +756,7 @@ export default function AIAnalyticsHub({ marketMode }: { marketMode: 'INDIAN' | 
     doFetch();
     const timer = setInterval(doFetch, 15000);
     return () => { active = false; clearInterval(timer); };
-  }, []);
+  }, [isActive]);
 
   const macShock = getCurrentShock();
 
@@ -711,6 +773,7 @@ export default function AIAnalyticsHub({ marketMode }: { marketMode: 'INDIAN' | 
               AI_QUANT_ENGINE
             </span>
             <span className="text-[8px] font-mono text-emerald-500 bg-emerald-950/30 border border-emerald-900/40 px-1.5 py-0.5 rounded">TA v3.0</span>
+            <span className="text-[7px] font-mono text-orange-400/90 bg-orange-950/30 border border-orange-900/40 px-1.5 py-0.5 rounded hidden sm:inline">{INDIAN_UNIVERSE_LABEL}</span>
             {backtestStats.total > 0 && (
               <span className={`text-[8px] font-mono px-1.5 py-0.5 rounded border ${backtestStats.accuracy > 60 ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20' : 'bg-yellow-500/10 text-yellow-400 border-yellow-500/20'}`}>
                 {backtestStats.accuracy.toFixed(0)}% live
@@ -730,10 +793,10 @@ export default function AIAnalyticsHub({ marketMode }: { marketMode: 'INDIAN' | 
               <button
                 key={tab.key}
                 type="button"
-                onClick={() => setActiveModule(tab.key)}
-                className={`flex flex-col items-center justify-center gap-1 min-h-[52px] sm:min-h-[44px] px-1 py-2 rounded-lg transition-all duration-200 font-mono ${
+                onClick={() => selectModule(tab.key)}
+                className={`flex flex-col items-center justify-center gap-1 min-h-[52px] sm:min-h-[44px] px-1 py-2 rounded-lg transition-colors duration-150 font-mono ${
                   active
-                    ? 'bg-slate-800 text-emerald-400 border border-emerald-500/40 shadow-lg shadow-emerald-950/30'
+                    ? `bg-slate-800 text-emerald-400 border border-emerald-500/40 shadow-lg shadow-emerald-950/30${isTabPending ? ' opacity-80' : ''}`
                     : 'text-slate-500 border border-transparent hover:text-slate-200 hover:bg-slate-800/40'
                 }`}
                 role="tab"
@@ -749,10 +812,12 @@ export default function AIAnalyticsHub({ marketMode }: { marketMode: 'INDIAN' | 
       </div>
 
       {/* DAILY MARKET PREDICTION */}
-      {activeModule === 'DAILY' && <DailyPredictionTab dailyRecs={dailyRecs} experienceStats={experienceStats} stocks={stocks} taData={taData} sessionState={sessionState} getHistory={getHistory} learningCounter={learningCounter} />}
+      <ModulePanel moduleKey="DAILY" activeModule={activeModule}>
+        <DailyPredictionTab dailyRecs={dailyRecs} experienceStats={experienceStats} stocks={stocks} taData={taData} sessionState={sessionState} getHistory={getHistory} learningCounter={learningCounter} />
+      </ModulePanel>
 
       {/* SESSION SIGNALS */}
-      {activeModule === 'SESSION' && (
+      <ModulePanel moduleKey="SESSION" activeModule={activeModule}>
         <SessionSignalsTab
           stocks={stocks}
           taData={taData}
@@ -760,10 +825,10 @@ export default function AIAnalyticsHub({ marketMode }: { marketMode: 'INDIAN' | 
           sessionState={sessionState}
           sessionSignal={sessionSignal}
         />
-      )}
+      </ModulePanel>
 
       {/* NEWS DESK */}
-      {activeModule === 'NEWS' && (
+      <ModulePanel moduleKey="NEWS" activeModule={activeModule}>
         <div className="space-y-3">
           <div className="flex justify-between items-center px-1">
             <span className="text-[9px] uppercase font-bold text-slate-500 tracking-widest font-mono">
@@ -799,10 +864,10 @@ export default function AIAnalyticsHub({ marketMode }: { marketMode: 'INDIAN' | 
             ))}
           </div>
         </div>
-      )}
+      </ModulePanel>
 
       {/* PREDICTIONS */}
-      {activeModule === 'PREDICTIONS' && (
+      <ModulePanel moduleKey="PREDICTIONS" activeModule={activeModule}>
         <div className="space-y-4">
           <div className="flex justify-between items-center">
             <span className="text-[9px] uppercase font-bold text-slate-500 tracking-widest font-mono">
@@ -839,9 +904,20 @@ export default function AIAnalyticsHub({ marketMode }: { marketMode: 'INDIAN' | 
                     <span className={`text-[8px] font-bold px-1.5 py-0.5 rounded-full ${pred.direction === 'BULLISH' ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30' : pred.direction === 'BEARISH' ? 'bg-red-500/20 text-red-400 border border-red-500/30' : 'bg-slate-500/20 text-slate-400 border border-slate-500/30'}`}>
                       {pred.direction === 'BULLISH' ? '📈 BULLISH' : pred.direction === 'BEARISH' ? '📉 BEARISH' : '⚖️ NEUTRAL'}
                     </span>
-                    {stocks[pred.ticker]?.price > 0 && <span className="text-[7px] text-emerald-500 font-mono bg-emerald-950/30 px-1 rounded border border-emerald-900/50">REAL</span>}
+                    {stocks[pred.ticker]?.price > 0 && <span className="text-[7px] text-emerald-500 font-mono bg-emerald-950/30 px-1 rounded border border-emerald-900/50">LIVE</span>}
                     <RegimeBadge regime={pred.regime} />
                     <span className="text-[8px] text-slate-500 font-mono">{pred.timeframe}</span>
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-between bg-slate-950/40 rounded-lg px-3 py-2 mb-2 border border-slate-800/50">
+                  <div>
+                    <div className="text-[7px] text-slate-500 font-mono uppercase">Live price</div>
+                    <LiveTickerPrice ticker={pred.ticker} stocks={stocks} fallback={pred.entryPrice} decimals={2} className="text-sm font-bold text-white" showChange />
+                  </div>
+                  <div className="text-right text-[8px] font-mono text-slate-500">
+                    <div>Model entry</div>
+                    <div className="text-slate-400">{tickerCurrency(pred.ticker)}{pred.entryPrice > 0 ? pred.entryPrice.toFixed(2) : '—'}</div>
                   </div>
                 </div>
 
@@ -873,14 +949,14 @@ export default function AIAnalyticsHub({ marketMode }: { marketMode: 'INDIAN' | 
                       <div className="flex items-center gap-3">
                         <span className={`text-xl font-bold font-mono ${color}`}>{dir} {Math.abs(pctChange).toFixed(1)}%</span>
                         <div className="text-[9px] font-mono leading-tight">
-                          <div className="text-slate-500">Target <span className={color}>${pred.targetPrice.toFixed(2)}</span></div>
+                          <div className="text-slate-500">Target <span className={color}>{tickerCurrency(pred.ticker)}{pred.targetPrice.toFixed(2)}</span></div>
                           <div className="text-slate-600">by {pred.targetDate}</div>
                         </div>
                       </div>
                       <div className="flex items-center gap-2">
                         <div className="text-right text-[8px] font-mono">
                           <div className="text-slate-500">Entry</div>
-                          <div className="text-white font-bold">${pred.entryPrice.toFixed(2)}</div>
+                          <div className="text-white font-bold">{tickerCurrency(pred.ticker)}{pred.entryPrice.toFixed(2)}</div>
                         </div>
                       </div>
                     </div>
@@ -1019,10 +1095,10 @@ export default function AIAnalyticsHub({ marketMode }: { marketMode: 'INDIAN' | 
             )})}
           </div>
         </div>
-      )}
+      </ModulePanel>
 
       {/* TRACK RECORD */}
-      {activeModule === 'TRACK' && (
+      <ModulePanel moduleKey="TRACK" activeModule={activeModule}>
         <div className="space-y-4">
           <div className="flex justify-between items-center px-1">
             <span className="text-[9px] uppercase font-bold text-slate-500 tracking-widest font-mono">📊 AI Track Record — Historical Validation</span>
@@ -1141,14 +1217,71 @@ export default function AIAnalyticsHub({ marketMode }: { marketMode: 'INDIAN' | 
             </div>
           )}
         </div>
-      )}
+      </ModulePanel>
 
       {/* GEMS */}
-      {activeModule === 'GEMS' && (
+      <ModulePanel moduleKey="GEMS" activeModule={activeModule}>
         <div className="space-y-3">
+          <div className="flex justify-between items-center px-1 flex-wrap gap-2">
+            <span className="text-[9px] uppercase font-bold text-slate-500 tracking-widest font-mono">💎 Gems + Multibagger hunt</span>
+            <span className="text-[9px] text-orange-400 font-mono bg-orange-950/30 px-2 py-0.5 border border-orange-900/50 rounded-full">
+              {multibaggerLoading ? 'Scanning…' : `${multibaggerPicks.length} multibagger watch`}
+            </span>
+          </div>
+
+          <div className="border border-orange-900/40 bg-orange-950/10 rounded-xl p-3 space-y-2">
+            <div className="text-[9px] font-bold text-orange-300 font-mono uppercase tracking-wider">
+              🚀 Undervalued growth watch (multibagger / tenbagger style)
+            </div>
+            <p className="text-[9px] text-slate-500 font-mono leading-relaxed">
+              Scans with automatic cross-check (Yahoo + NSE + Screener). Finds growth + reasonable valuation — not guaranteed multibaggers.
+              Open <strong className="text-orange-300">Stock Pulse</strong> for full verified fundamentals.
+            </p>
+            {multibaggerLoading && multibaggerPicks.length === 0 ? (
+              <div className="text-[10px] text-slate-500 font-mono animate-pulse py-4 text-center">Scanning Nifty universe for fundamental multibagger signals…</div>
+            ) : (
+              <div className="grid grid-cols-1 gap-2">
+                {multibaggerPicks.map(pick => (
+                  <div key={pick.ticker} className="p-3 border border-orange-800/50 bg-slate-950/40 rounded-lg">
+                    <div className="flex justify-between items-start gap-2 flex-wrap">
+                      <div>
+                        <span className="text-sm font-bold text-white font-mono">{pick.ticker}</span>
+                        <span className={`ml-2 text-[7px] font-bold px-1.5 py-0.5 rounded border ${
+                          pick.tier === 'SPECULATIVE' ? 'bg-purple-500/20 text-purple-300 border-purple-500/40'
+                            : pick.tier === 'CANDIDATE' ? 'bg-orange-500/20 text-orange-300 border-orange-500/40'
+                            : 'bg-slate-500/20 text-slate-400 border-slate-600'
+                        }`}>{pick.tag}</span>
+                        <div className="text-[9px] text-slate-500 mt-0.5">{pick.name}</div>
+                      </div>
+                      <div className="text-right">
+                        <LiveTickerPrice ticker={pick.ticker} stocks={stocks} fallback={pick.price} decimals={2} className="text-base font-bold text-white" />
+                        <div className="text-[8px] text-orange-400 font-mono">Score {pick.score}/100</div>
+                      </div>
+                    </div>
+                    <p className="text-[9px] text-slate-400 mt-2 leading-relaxed">{pick.growthThesis}</p>
+                    <ul className="mt-2 text-[8px] text-emerald-400/90 space-y-0.5">
+                      {pick.reasons.slice(0, 3).map(r => <li key={r}>+ {r}</li>)}
+                    </ul>
+                    {pick.risks[0] && <p className="text-[8px] text-amber-500/80 mt-1">⚠ {pick.risks[0]}</p>}
+                    <button
+                      type="button"
+                      onClick={() => selectModule('STOCK_PULSE')}
+                      className="mt-2 text-[8px] text-orange-400 font-mono underline hover:text-orange-300"
+                    >
+                      Open full Stock Pulse report →
+                    </button>
+                  </div>
+                ))}
+                {!multibaggerLoading && multibaggerPicks.length === 0 && (
+                  <p className="text-[9px] text-slate-600 font-mono text-center py-2">No candidates in this scan batch — try again in ~2 min.</p>
+                )}
+              </div>
+            )}
+          </div>
+
           <div className="flex justify-between items-center px-1">
-            <span className="text-[9px] uppercase font-bold text-slate-500 tracking-widest font-mono">💎 AI-Screened Gems — TA Verified</span>
-            <span className="text-[9px] text-emerald-400 font-mono bg-emerald-950/30 px-2 py-0.5 border border-emerald-900/50 rounded-full">{hiddenGems.length} GEMS · TA</span>
+            <span className="text-[9px] uppercase font-bold text-slate-500 tracking-widest font-mono">TA-screened gems</span>
+            <span className="text-[9px] text-emerald-400 font-mono bg-emerald-950/30 px-2 py-0.5 border border-emerald-900/50 rounded-full">{hiddenGems.length} · live TA</span>
           </div>
           <div className="grid grid-cols-1 gap-3">
             {hiddenGems.map((gem, _i) => {
@@ -1176,7 +1309,7 @@ export default function AIAnalyticsHub({ marketMode }: { marketMode: 'INDIAN' | 
                     <div className="text-[10px] text-slate-400">{gem.name}</div>
                   </div>
                   <div className="text-right">
-                    <div className="text-lg font-mono font-bold text-white">${gem.currentPrice.toFixed(2)}</div>
+                    <LiveTickerPrice ticker={gem.ticker} stocks={stocks} fallback={gem.currentPrice} decimals={2} className="text-lg font-bold text-white" showChange />
                     <div className="text-[9px] font-mono text-slate-500">Market Price</div>
                   </div>
                 </div>
@@ -1229,10 +1362,21 @@ export default function AIAnalyticsHub({ marketMode }: { marketMode: 'INDIAN' | 
             ⚡ <b>AI Insight:</b> Gems screened via multi-factor analysis (RSI, ADX, volume accumulation, institutional activity, valuation gap). Diversify across 4-6 positions with proper position sizing.
           </div>
         </div>
-      )}
+      </ModulePanel>
+
+      {/* STOCK PULSE — fundamental deep dive */}
+      <ModulePanel moduleKey="STOCK_PULSE" activeModule={activeModule}>
+        <div className="space-y-3">
+          <div className="px-1">
+            <span className="text-[9px] uppercase font-bold text-orange-400 tracking-widest font-mono">📡 Stock Pulse — Deep Fundamental Analyser</span>
+            <p className="text-[8px] text-slate-600 font-mono mt-1">Auto cross-check: Yahoo + NSE + Screener.in · learns each run · no buy/sell</p>
+          </div>
+          <StockPulsePanel stocks={stocks} />
+        </div>
+      </ModulePanel>
 
       {/* SIGNALS */}
-      {activeModule === 'SIGNALS' && (
+      <ModulePanel moduleKey="SIGNALS" activeModule={activeModule}>
         <div className="space-y-4">
           <div className="flex justify-between items-center">
             <span className="text-[9px] uppercase font-bold text-slate-500 tracking-widest font-mono">🎯 AI Buy Signals — TA-Validated</span>
@@ -1262,7 +1406,7 @@ export default function AIAnalyticsHub({ marketMode }: { marketMode: 'INDIAN' | 
                   </div>
                   <div className="text-right font-mono">
                     <div className="text-[8px] text-slate-500 uppercase font-bold">Price</div>
-                    <div className="text-xs font-bold text-emerald-400">${sig.price.toFixed(2)}</div>
+                    <LiveTickerPrice ticker={sig.ticker} stocks={stocks} fallback={sig.price} decimals={2} className="text-xs font-bold text-emerald-400" showChange />
                   </div>
                 </div>
 
@@ -1303,20 +1447,22 @@ export default function AIAnalyticsHub({ marketMode }: { marketMode: 'INDIAN' | 
             )})}
           </div>
         </div>
-      )}
+      </ModulePanel>
 
       {/* LEARNING TAB */}
-      {activeModule === 'LEARNING' && <LearningTab />}
+      <ModulePanel moduleKey="LEARNING" activeModule={activeModule}>
+        <LearningTab />
+      </ModulePanel>
 
       {/* STRATEGIES — trading style recommendations */}
-      {activeModule === 'STRATEGIES' && (
+      <ModulePanel moduleKey="STRATEGIES" activeModule={activeModule}>
         <StrategiesTab
           predictions={predictions}
           taData={taData}
           priceMap={stocks as Record<string, QuoteData>}
           newsSentimentByTicker={newsSentimentByTicker}
         />
-      )}
+      </ModulePanel>
 
     </div>
     </>
@@ -1515,13 +1661,18 @@ function DailyPredictionTab({
     HOLD: 'bg-yellow-500/20 text-yellow-400 border-yellow-500/30',
   };
   const dayName = ['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'][sessionState.dayOfWeek];
+  const trackRows = experienceStats.tickerStats
+    .filter(s => s.total >= 1)
+    .sort((a, b) => b.total - a.total || b.accuracy - a.accuracy)
+    .slice(0, 20);
+  const multiSample = trackRows.filter(s => s.total >= 2).length;
 
   return (
     <div className="space-y-3 animate-fade-in">
       {/* AI Experience Summary */}
       <div className="border border-slate-800 bg-slate-900/20 rounded-2xl p-5">
         <div className="flex items-center justify-between mb-4">
-          <span className="text-[9px] uppercase font-bold text-slate-500 tracking-widest font-mono">🧠 AI Experience Engine</span>
+          <span className="text-[9px] uppercase font-bold text-slate-500 tracking-widest font-mono">AI Experience Engine</span>
           <span className="text-[7px] font-mono text-slate-600 bg-slate-950 px-2 py-0.5 rounded-full border border-slate-800">
             Auto-learning {learningCounter > 0 ? `· ${learningCounter} cycles` : '—'}
           </span>
@@ -1549,31 +1700,49 @@ function DailyPredictionTab({
       </div>
 
       {/* Top ticker stats */}
-      {experienceStats.tickerStats.length > 0 && (
-        <div className="border border-slate-800 bg-slate-900/20 rounded-2xl p-5">
-          <div className="text-[9px] uppercase font-bold text-slate-500 tracking-widest font-mono mb-3">📊 AI Track Record by Ticker</div>
-          <div className="space-y-1 max-h-[180px] overflow-y-auto pr-1 custom-scrollbar">
-            {experienceStats.tickerStats.filter(s => s.total >= 2).slice(0, 15).map(s => (
-              <div key={s.ticker} className="flex items-center gap-2 text-[7px] font-mono bg-slate-950/30 rounded-lg p-2 border border-slate-800/30">
-                <span className="text-white font-bold w-14">{s.ticker}</span>
-                <div className="flex-1 bg-slate-800 rounded-full h-1.5">
-                  <div className={`h-full rounded-full ${s.accuracy > 60 ? 'bg-emerald-500' : s.accuracy > 40 ? 'bg-yellow-500' : 'bg-red-500'}`}
-                    style={{ width: `${s.accuracy}%` }} />
-                </div>
-                <span className={`w-10 text-right font-bold ${s.accuracy > 60 ? 'text-emerald-400' : s.accuracy > 40 ? 'text-yellow-400' : 'text-red-400'}`}>{s.accuracy}%</span>
-                <span className="text-slate-600 w-16">({s.total}x)</span>
-                <span className={`text-[6px] px-1 py-0.5 rounded ${s.trend === 'IMPROVING' ? 'bg-emerald-950/30 text-emerald-500' : s.trend === 'DECLINING' ? 'bg-red-950/30 text-red-500' : 'bg-slate-950/30 text-slate-500'}`}>{s.trend}</span>
-                <span className="text-slate-600">best: {s.bestRegime}</span>
-              </div>
-            ))}
-          </div>
+      <div className="border border-slate-800 bg-slate-900/20 rounded-2xl p-5">
+        <div className="flex items-center justify-between mb-3">
+          <span className="text-[9px] uppercase font-bold text-slate-500 tracking-widest font-mono">AI Track Record by Ticker</span>
+          {trackRows.length > 0 && (
+            <span className="text-[7px] font-mono text-slate-600">{trackRows.length} tickers</span>
+          )}
         </div>
-      )}
+        {trackRows.length === 0 ? (
+          <p className="text-[8px] font-mono text-slate-500 text-center py-4">
+            No resolved predictions yet. Track record fills as the AI closes and scores past calls.
+          </p>
+        ) : (
+          <>
+            {multiSample === 0 && (
+              <p className="text-[7px] font-mono text-slate-500 mb-2">
+                One prediction per ticker so far — accuracy bars become more reliable after 2+ resolved calls per symbol.
+              </p>
+            )}
+            <div className="space-y-1 max-h-[220px] overflow-y-auto pr-1 custom-scrollbar">
+              {trackRows.map(s => (
+                <div key={s.ticker} className="flex items-center gap-2 text-[7px] font-mono bg-slate-950/30 rounded-lg p-2 border border-slate-800/30">
+                  <span className="text-white font-bold w-14">{s.ticker}</span>
+                  <div className="flex-1 bg-slate-800 rounded-full h-1.5">
+                    <div className={`h-full rounded-full ${s.accuracy > 60 ? 'bg-emerald-500' : s.accuracy > 40 ? 'bg-yellow-500' : 'bg-red-500'}`}
+                      style={{ width: `${Math.max(s.accuracy, s.total >= 2 ? 0 : 8)}%` }} />
+                  </div>
+                  <span className={`w-10 text-right font-bold ${s.accuracy > 60 ? 'text-emerald-400' : s.accuracy > 40 ? 'text-yellow-400' : 'text-red-400'}`}>
+                    {s.total >= 2 ? `${s.accuracy.toFixed(0)}%` : '—'}
+                  </span>
+                  <span className="text-slate-600 w-16">({s.total}x)</span>
+                  <span className={`text-[6px] px-1 py-0.5 rounded ${s.trend === 'IMPROVING' ? 'bg-emerald-950/30 text-emerald-500' : s.trend === 'DECLINING' ? 'bg-red-950/30 text-red-500' : 'bg-slate-950/30 text-slate-500'}`}>{s.trend}</span>
+                  <span className="text-slate-600 hidden sm:inline">best: {s.bestRegime}</span>
+                </div>
+              ))}
+            </div>
+          </>
+        )}
+      </div>
 
       {/* Daily Recommendations */}
       <div className="border border-slate-800 bg-slate-900/20 rounded-2xl p-5">
         <div className="flex items-center justify-between mb-3">
-          <span className="text-[9px] uppercase font-bold text-slate-500 tracking-widest font-mono">📅 AI Daily Market Prediction</span>
+          <span className="text-[9px] uppercase font-bold text-slate-500 tracking-widest font-mono">AI Daily Market Prediction</span>
           <span className="text-[7px] font-mono text-slate-600">{dailyRecs.length} stocks analyzed</span>
         </div>
 
@@ -1599,7 +1768,9 @@ function DailyPredictionTab({
                       <span className="text-xs font-bold font-mono text-white">{rec.ticker}</span>
                       <span className={`text-[8px] font-bold px-1.5 py-0.5 rounded-full ${recColor}`}>{recType}</span>
                       <span className={`text-[8px] px-1.5 py-0.5 rounded-full border ${dirColor}`}>{rec.direction}</span>
-                      {stock && <span className="text-[8px] text-slate-400 font-mono">${stock.price.toFixed(2)}</span>}
+                      {stock?.price > 0 && (
+                        <LiveTickerPrice ticker={rec.ticker} stocks={stocks} decimals={2} className="text-[8px] text-slate-300" showChange />
+                      )}
                     </div>
                     <div className="flex items-center gap-2 text-[8px] font-mono">
                       <span className="text-slate-500">Target:</span>
@@ -1856,7 +2027,8 @@ function StrategiesTab({
       seen.add(p.ticker);
       const ta = taData[p.ticker];
       if (!ta) continue;
-      const price = p.entryPrice;
+      const live = priceMap[p.ticker];
+      const price = live?.price && live.price > 0 ? live.price : p.entryPrice;
       const atrPct = price > 0 ? (ta.atr / price) * 100 : 0;
       const months = parseInt(p.timeframe) || 3;
       const style = classifyTradingStyle(ta.atr, price, ta.adx, ta.rsi, ta.bollinger.width, p.confidence, months);
@@ -1944,18 +2116,22 @@ function StrategiesTab({
                       {r.vetoed && <span className="text-[6px] font-mono text-red-400 bg-red-950/30 border border-red-800/40 px-1 py-0.5 rounded">VETOED</span>}
                     </div>
                   </div>
+                  <div className="mb-2 flex items-center justify-between">
+                    <span className="text-[7px] text-slate-500 font-mono uppercase">Live</span>
+                    <LiveTickerPrice ticker={r.ticker} stocks={priceMap} fallback={r.price} decimals={2} className="text-sm font-bold text-white" showChange />
+                  </div>
                   <div className="grid grid-cols-3 gap-1 mb-2 text-[8px] font-mono">
                     <div className="bg-slate-950 rounded p-1 text-center">
                       <span className="text-slate-600 block">Entry</span>
-                      <span className="text-white font-bold">${r.entryPrice.toFixed(2)}</span>
+                      <span className="text-white font-bold">{tickerCurrency(r.ticker)}{r.entryPrice.toFixed(2)}</span>
                     </div>
                     <div className="bg-slate-950 rounded p-1 text-center">
                       <span className="text-slate-600 block">Target</span>
-                      <span className="text-emerald-400 font-bold">${r.targetPrice.toFixed(2)}</span>
+                      <span className="text-emerald-400 font-bold">{tickerCurrency(r.ticker)}{r.targetPrice.toFixed(2)}</span>
                     </div>
                     <div className="bg-slate-950 rounded p-1 text-center">
                       <span className="text-slate-600 block">Stop</span>
-                      <span className="text-red-400 font-bold">${r.stopLoss.toFixed(2)}</span>
+                      <span className="text-red-400 font-bold">{tickerCurrency(r.ticker)}{r.stopLoss.toFixed(2)}</span>
                     </div>
                   </div>
                   <div className="flex items-center justify-between text-[7px] font-mono">

@@ -1,13 +1,18 @@
 import YahooFinance from 'yahoo-finance2';
-import { NIFTY_TICKERS, INTERNATIONAL_TICKERS, INDEX_SYMBOLS, tickerToYahoo } from '@/lib/marketConfig';
-import { getMarketSummary, isSymbolFrozen, type MarketSummary } from '@/lib/exchangeHours';
+import { INDIAN_EQUITY_TICKERS, INTERNATIONAL_TICKERS, INDEX_SYMBOLS, tickerToYahoo } from '@/lib/marketConfig';
+import { getMarketSummary, isSymbolFrozen, exchangeStatusForSymbol, type MarketSummary } from '@/lib/exchangeHours';
 
-const STOCK_SYMBOLS = [...NIFTY_TICKERS.map(t => tickerToYahoo(t)), ...INTERNATIONAL_TICKERS.map(t => tickerToYahoo(t))];
+const INDIAN_SYMBOLS = INDIAN_EQUITY_TICKERS.map(t => tickerToYahoo(t));
+const INTL_SYMBOLS = INTERNATIONAL_TICKERS.map(t => tickerToYahoo(t));
+const STOCK_SYMBOLS = [...INDIAN_SYMBOLS, ...INTL_SYMBOLS];
 const ALL_SYMBOLS = [...STOCK_SYMBOLS, ...INDEX_SYMBOLS];
 
-const ROTATE_BATCH = 40;
+/** Symbols refreshed each quote cycle (full Nifty 500 rotates in ~15–25s). */
+const ROTATE_BATCH = process.env.RENDER === 'true' ? 50 : 40;
+const ROTATE_POOL = ALL_SYMBOLS.filter(s => !INDEX_SYMBOLS.includes(s));
 /** Ignore sub-penny noise when market is closed (stops flicker). */
 const FROZEN_EPS_RATIO = 0.00005;
+const LIVE_EPS_RATIO = 0.00012;
 
 let _yh: InstanceType<typeof YahooFinance> | null = null;
 function yf() {
@@ -42,11 +47,14 @@ const cache: { stocks: Record<string, QuoteEntry>; indices: Record<string, Quote
 };
 let rotateOffset = 0;
 let fullSnapshotAt = 0;
-const FULL_SNAPSHOT_INTERVAL = 45_000;
+const FULL_SNAPSHOT_INTERVAL = 120_000;
+const FULL_SNAPSHOT_MIN_COVERAGE = 0.65;
 
 function resolvePrice(
   q: Record<string, unknown>,
   frozen: boolean,
+  sym: string,
+  market: MarketSummary,
 ): {
   price: number; source: string; state: string;
   change: number | null; changePercent: number | null;
@@ -58,6 +66,7 @@ function resolvePrice(
   const bid = Number(q.bid) || 0;
   const ask = Number(q.ask) || 0;
   const prevClose = Number(q.regularMarketPreviousClose) || regular || 0;
+  const exStatus = exchangeStatusForSymbol(sym, market);
 
   const pick = (
     price: number,
@@ -81,6 +90,27 @@ function resolvePrice(
       return pick(prevClose, 'prevClose', q.regularMarketChange, q.regularMarketChangePercent);
     }
     return { price: 0, source: 'none', state, change: null, changePercent: null };
+  }
+
+  // Use our exchange calendar first (Yahoo marketState often lags on NSE pre-open / indices)
+  if (exStatus.session === 'PRE') {
+    if (pre > 0) {
+      return pick(pre, 'preMarket', q.preMarketChange ?? q.regularMarketChange, q.preMarketChangePercent ?? q.regularMarketChangePercent);
+    }
+    if (regular > 0) {
+      return pick(regular, 'preIndicative', q.regularMarketChange, q.regularMarketChangePercent);
+    }
+  }
+  if (exStatus.session === 'POST') {
+    if (post > 0) {
+      return pick(post, 'postMarket', q.postMarketChange ?? q.regularMarketChange, q.postMarketChangePercent ?? q.regularMarketChangePercent);
+    }
+    if (regular > 0) {
+      return pick(regular, 'regular', q.regularMarketChange, q.regularMarketChangePercent);
+    }
+  }
+  if (exStatus.open && regular > 0) {
+    return pick(regular, 'regular', q.regularMarketChange, q.regularMarketChangePercent);
   }
 
   if (state.includes('PRE') && pre > 0) {
@@ -111,7 +141,7 @@ function mapQuote(raw: Record<string, unknown>, market: MarketSummary): QuoteEnt
   const sym = String(raw.symbol || '');
   if (!sym) return null;
   const frozen = isSymbolFrozen(sym, market);
-  const { price, source, state, change, changePercent } = resolvePrice(raw, frozen);
+  const { price, source, state, change, changePercent } = resolvePrice(raw, frozen, sym, market);
   const prevClose = raw.regularMarketPreviousClose != null ? Number(raw.regularMarketPreviousClose) : null;
   const effectivePrice = price > 0 ? price : (prevClose && prevClose > 0 ? prevClose : 0);
   const bid = raw.bid != null && Number(raw.bid) > 0 ? Number(raw.bid) : null;
@@ -142,7 +172,11 @@ function shouldCommit(sym: string, next: QuoteEntry, market: MarketSummary): boo
   const isIndex = INDEX_SYMBOLS.includes(sym);
   const existing = isIndex ? cache.indices[sym] : cache.stocks[sym];
   if (!existing || existing.price <= 0) return true;
-  if (!isSymbolFrozen(sym, market)) return true;
+  if (!isSymbolFrozen(sym, market)) {
+    const rel = Math.abs(next.price - existing.price) / existing.price;
+    if (rel <= LIVE_EPS_RATIO) return false;
+    return true;
+  }
 
   const rel = Math.abs(next.price - existing.price) / existing.price;
   if (rel <= FROZEN_EPS_RATIO) return false;
@@ -172,13 +206,14 @@ async function fetchSymbolBatch(symbols: string[], market: MarketSummary): Promi
 }
 
 async function ensureFullSnapshot(market: MarketSummary): Promise<void> {
-  const stockCount = Object.keys(cache.stocks).length;
-  const needFull = stockCount < STOCK_SYMBOLS.length * 0.85 || Date.now() - fullSnapshotAt > FULL_SNAPSHOT_INTERVAL;
+  const indianCached = INDIAN_SYMBOLS.filter(s => cache.stocks[s]?.price && cache.stocks[s].price > 0).length;
+  const needFull = indianCached < INDIAN_SYMBOLS.length * FULL_SNAPSHOT_MIN_COVERAGE
+    || Date.now() - fullSnapshotAt > FULL_SNAPSHOT_INTERVAL;
   if (!needFull) return;
 
-  for (let i = 0; i < ALL_SYMBOLS.length; i += 25) {
-    await fetchSymbolBatch(ALL_SYMBOLS.slice(i, i + 25), market);
-    await new Promise(r => setTimeout(r, 60));
+  for (let i = 0; i < ALL_SYMBOLS.length; i += 20) {
+    await fetchSymbolBatch(ALL_SYMBOLS.slice(i, i + 20), market);
+    await new Promise(r => setTimeout(r, 45));
   }
   fullSnapshotAt = Date.now();
 }
@@ -189,11 +224,13 @@ export async function fetchQuotesFromYahoo(): Promise<QuotesResult> {
 
   await ensureFullSnapshot(market);
 
-  const batch: string[] = [];
-  for (let i = 0; i < ROTATE_BATCH; i++) {
-    batch.push(ALL_SYMBOLS[(rotateOffset + i) % ALL_SYMBOLS.length]);
+  const batch: string[] = [...INDEX_SYMBOLS];
+  const poolLen = Math.max(1, ROTATE_POOL.length);
+  for (let i = 0; batch.length < INDEX_SYMBOLS.length + ROTATE_BATCH; i++) {
+    const sym = ROTATE_POOL[(rotateOffset + i) % poolLen];
+    if (!batch.includes(sym)) batch.push(sym);
   }
-  rotateOffset = (rotateOffset + ROTATE_BATCH) % ALL_SYMBOLS.length;
+  rotateOffset = (rotateOffset + ROTATE_BATCH) % poolLen;
 
   if (batch.length > 0) {
     const result = await yf().quote(batch);

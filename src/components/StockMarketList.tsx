@@ -1,67 +1,95 @@
 'use client';
 import React, { useState, useMemo } from 'react';
 import { useMarketData } from '@/lib/MarketDataContext';
-import { NIFTY_TICKERS, INTERNATIONAL_TICKERS } from '@/lib/marketConfig';
+import { INDIAN_EQUITY_TICKERS, INTERNATIONAL_TICKERS, INDIAN_UNIVERSE_LABEL, getTickerName } from '@/lib/marketConfig';
 import { getFeedStatusDisplay } from '@/lib/feedStatus';
 import { TerminalIcon } from '@/components/icons/TerminalIcons';
+import SmoothPrice from '@/components/SmoothPrice';
 
 export default function StockMarketList() {
-  const { stocks, connectionStatus, pricesStreaming } = useMarketData();
-  const feed = getFeedStatusDisplay(connectionStatus, pricesStreaming);
+  const { stocks, connectionStatus, pricesStreaming, market } = useMarketData();
+  const feed = getFeedStatusDisplay(connectionStatus, pricesStreaming, market.phase);
   const [search, setSearch] = useState('');
   const [sortBy, setSortBy] = useState<'ticker' | 'changePercent' | 'price'>('changePercent');
 
   const allEntries = useMemo(() => {
-    const entries: { ticker: string; market: 'INDIAN' | 'INTERNATIONAL'; }[] = [];
-    for (const t of NIFTY_TICKERS) {
-      if (stocks[t] && stocks[t].price > 0) entries.push({ ticker: t, market: 'INDIAN' });
+    const entries: { ticker: string; market: 'INDIAN' | 'INTERNATIONAL' }[] = [];
+    for (const t of INDIAN_EQUITY_TICKERS) {
+      entries.push({ ticker: t, market: 'INDIAN' });
     }
     for (const t of INTERNATIONAL_TICKERS) {
-      if (stocks[t] && stocks[t].price > 0) entries.push({ ticker: t, market: 'INTERNATIONAL' });
+      entries.push({ ticker: t, market: 'INTERNATIONAL' });
     }
     return entries;
-  }, [stocks]);
+  }, []);
 
-  const filterFn = (s: { ticker: string }) =>
-    s.ticker.toLowerCase().includes(search.toLowerCase()) ||
-    (stocks[s.ticker]?.name || '').toLowerCase().includes(search.toLowerCase());
+  const indianLoaded = useMemo(
+    () => INDIAN_EQUITY_TICKERS.filter(t => stocks[t]?.price && stocks[t].price > 0).length,
+    [stocks],
+  );
+
+  const q = search.trim().toLowerCase();
+  const filterFn = (s: { ticker: string }) => {
+    if (!q) return stocks[s.ticker]?.price && stocks[s.ticker].price > 0;
+    const name = (stocks[s.ticker]?.name || getTickerName(s.ticker)).toLowerCase();
+    return s.ticker.toLowerCase().includes(q) || name.includes(q);
+  };
 
   const sortFn = (a: { ticker: string }, b: { ticker: string }) => {
     const sa = stocks[a.ticker]; const sb = stocks[b.ticker];
-    if (!sa || !sb) return 0;
+    const aReady = sa?.price && sa.price > 0;
+    const bReady = sb?.price && sb.price > 0;
+    if (!aReady && !bReady) return a.ticker.localeCompare(b.ticker);
+    if (!aReady) return 1;
+    if (!bReady) return -1;
     if (sortBy === 'ticker') return a.ticker.localeCompare(b.ticker);
-    if (sortBy === 'price') return sb.price - sa.price;
-    return Math.abs(sb.changePercent) - Math.abs(sa.changePercent);
+    if (sortBy === 'price') return sb!.price - sa!.price;
+    return Math.abs(sb!.changePercent) - Math.abs(sa!.changePercent);
   };
 
-  const renderRow = (ticker: string, market: 'INDIAN' | 'INTERNATIONAL') => {
+  const renderRow = (ticker: string, market: 'INDIAN' | 'INTERNATIONAL', forceShow = false) => {
     const s = stocks[ticker];
-    if (!s || s.price <= 0) return null;
+    const ready = s?.price && s.price > 0;
+    if (!ready && !forceShow) return null;
     const currency = market === 'INDIAN' ? '₹' : '$';
+    const displayName = s?.name || getTickerName(ticker);
     return (
       <div key={ticker} className={`grid grid-cols-5 sm:grid-cols-7 lg:grid-cols-8 gap-1 sm:gap-2 text-[8px] sm:text-[10px] font-mono items-center px-1.5 sm:px-3 py-1.5 sm:py-2.5 rounded-lg hover:bg-slate-800/30 ${
-        s.change >= 0 ? 'bg-emerald-950/5' : 'bg-red-950/5'
+        !ready ? 'bg-slate-950/40 opacity-70' : s!.change >= 0 ? 'bg-emerald-950/5' : 'bg-red-950/5'
       }`}>
         <div className="col-span-1 font-bold text-white text-[9px] sm:text-[10px]">{ticker}</div>
-        <div className="col-span-2 text-slate-400 truncate text-[7px] sm:text-[10px]" title={s.name}>{s.name}</div>
-        <div className="col-span-1 text-right font-bold text-white text-[9px] sm:text-[10px] price-value">{currency}{s.price.toFixed(2)}</div>
-        <div className={`col-span-1 text-right font-bold price-change ${s.change >= 0 ? 'text-emerald-400' : 'text-red-400'} text-[9px] sm:text-[10px]`}>
-          {s.change >= 0 ? '+' : ''}{s.change.toFixed(2)}
-        </div>
-        <div className={`col-span-1 text-right font-bold price-change ${s.changePercent >= 0 ? 'text-emerald-400' : 'text-red-400'} text-[9px] sm:text-[10px]`}>
-          {s.changePercent >= 0 ? '+' : ''}{s.changePercent.toFixed(2)}%
-        </div>
-        <div className="col-span-1 text-right text-slate-500 text-[7px] sm:text-[10px] hidden sm:block">{currency}{(s.low || s.price).toFixed(0)}/{currency}{(s.high || s.price).toFixed(0)}</div>
+        <div className="col-span-2 text-slate-400 truncate text-[7px] sm:text-[10px]" title={displayName}>{displayName}</div>
+        {ready ? (
+          <>
+            <div className="col-span-1 text-right font-bold text-white text-[9px] sm:text-[10px]">
+              <SmoothPrice value={s!.price} decimals={2} prefix={currency} />
+            </div>
+            <div className={`col-span-1 text-right font-bold price-change ${s!.change >= 0 ? 'text-emerald-400' : 'text-red-400'} text-[9px] sm:text-[10px]`}>
+              {s!.change >= 0 ? '+' : ''}{s!.change.toFixed(2)}
+            </div>
+            <div className={`col-span-1 text-right font-bold price-change ${s!.changePercent >= 0 ? 'text-emerald-400' : 'text-red-400'} text-[9px] sm:text-[10px]`}>
+              {s!.changePercent >= 0 ? '+' : ''}{s!.changePercent.toFixed(2)}%
+            </div>
+            <div className="col-span-1 text-right text-slate-500 text-[7px] sm:text-[10px] hidden sm:block">{currency}{(s!.low || s!.price).toFixed(0)}/{currency}{(s!.high || s!.price).toFixed(0)}</div>
+          </>
+        ) : (
+          <>
+            <div className="col-span-3 text-right text-slate-500 text-[8px] sm:text-[9px] animate-pulse">Fetching quote…</div>
+            <div className="col-span-1 text-right text-slate-600 hidden sm:block">—</div>
+          </>
+        )}
         <div className="col-span-1 text-right text-slate-500 truncate text-[7px] sm:text-[10px] hidden lg:block">{market === 'INDIAN' ? 'NSE' : 'NYSE'}</div>
       </div>
     );
   };
 
+  const searching = q.length > 0;
   const indianEntries = allEntries.filter(e => e.market === 'INDIAN').filter(filterFn).sort(sortFn);
   const intlEntries = allEntries.filter(e => e.market === 'INTERNATIONAL').filter(filterFn).sort(sortFn);
 
-  const indianUp = allEntries.filter(e => e.market === 'INDIAN' && (stocks[e.ticker]?.change || 0) > 0).length;
-  const indianDown = allEntries.filter(e => e.market === 'INDIAN' && (stocks[e.ticker]?.change || 0) < 0).length;
+  const indianWithPrice = allEntries.filter(e => e.market === 'INDIAN' && stocks[e.ticker]?.price && stocks[e.ticker].price > 0);
+  const indianUp = indianWithPrice.filter(e => (stocks[e.ticker]?.change || 0) > 0).length;
+  const indianDown = indianWithPrice.filter(e => (stocks[e.ticker]?.change || 0) < 0).length;
   const intlUp = allEntries.filter(e => e.market === 'INTERNATIONAL' && (stocks[e.ticker]?.change || 0) > 0).length;
   const intlDown = allEntries.filter(e => e.market === 'INTERNATIONAL' && (stocks[e.ticker]?.change || 0) < 0).length;
 
@@ -74,13 +102,13 @@ export default function StockMarketList() {
             Full Market Stock Lists
           </h2>
           <p className="text-[9px] text-slate-500 font-mono">
-            NSE/BSE · S&P/NYSE/NASDAQ — Real data from Yahoo Finance
+            {INDIAN_UNIVERSE_LABEL} + US watchlist — Yahoo Finance live / last close
             {connectionStatus === 'disconnected' && <span className="text-red-400 ml-2">⚠️ No connection — data frozen</span>}
             {connectionStatus === 'stale' && <span className="text-yellow-500 ml-2">≈ stale</span>}
           </p>
         </div>
           <div className="flex items-center gap-2">
-          <input type="text" placeholder="Search ticker..." value={search}
+          <input type="text" placeholder={`Search ${INDIAN_EQUITY_TICKERS.length} NSE stocks…`} value={search}
             onChange={e => setSearch(e.target.value)}
             className="bg-slate-950 border border-slate-800 rounded-lg px-2 sm:px-3 py-1 sm:py-1.5 text-[8px] sm:text-[10px] font-mono text-white placeholder-slate-600 w-28 sm:w-48 outline-none focus:border-emerald-500/50 transition-colors" />
           <select value={sortBy} onChange={e => setSortBy(e.target.value as 'ticker' | 'changePercent' | 'price')}
@@ -100,7 +128,9 @@ export default function StockMarketList() {
               <TerminalIcon name="india" size={16} className="text-orange-400" />
               Indian Stocks — NSE/BSE
             </h3>
-            <span className="text-[9px] text-slate-500 font-mono bg-slate-950 px-2 py-0.5 rounded-full border border-slate-800">{indianEntries.length} stocks</span>
+            <span className="text-[9px] text-slate-500 font-mono bg-slate-950 px-2 py-0.5 rounded-full border border-slate-800">
+              {searching ? `${indianEntries.length} matches` : `${indianLoaded} / ${INDIAN_EQUITY_TICKERS.length} live`}
+            </span>
           </div>
           <span className="text-[8px] text-slate-600 font-mono flex items-center gap-1">
             <span className={`h-1.5 w-1.5 rounded-full ${feed.dotClass}`} /> {feed.label}
@@ -119,11 +149,15 @@ export default function StockMarketList() {
             <span className="col-span-1 text-right hidden lg:block">Sector</span>
           </div>
           <div className="max-h-[320px] sm:max-h-[420px] overflow-y-auto custom-scrollbar">
-            {indianEntries.map(e => renderRow(e.ticker, e.market))}
+            {indianEntries.map(e => renderRow(e.ticker, e.market, searching))}
             {indianEntries.length === 0 && (
               <div className="text-center py-8 font-mono">
                 <div className="text-[10px] text-slate-500">
-                  {connectionStatus === 'disconnected' ? '⚠️ No connection — data unavailable' : 'Loading real data…'}
+                  {searching
+                    ? `No match for "${search}" in Nifty 500`
+                    : connectionStatus === 'disconnected'
+                      ? '⚠️ No connection — data unavailable'
+                      : 'Loading quotes… search any NSE symbol above'}
                 </div>
               </div>
             )}
@@ -160,7 +194,7 @@ export default function StockMarketList() {
             <span className="col-span-1 text-right hidden lg:block">Sector</span>
           </div>
           <div className="max-h-[320px] sm:max-h-[420px] overflow-y-auto custom-scrollbar">
-            {intlEntries.map(e => renderRow(e.ticker, e.market))}
+            {intlEntries.map(e => renderRow(e.ticker, e.market, searching))}
             {intlEntries.length === 0 && (
               <div className="text-center text-[10px] text-slate-500 py-8 font-mono">Loading real data…</div>
             )}
@@ -172,8 +206,8 @@ export default function StockMarketList() {
 
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
         {[
-          { label: 'Indian Advancers', value: indianUp, total: allEntries.filter(e => e.market === 'INDIAN').length, color: 'text-emerald-400' },
-          { label: 'Indian Decliners', value: indianDown, total: allEntries.filter(e => e.market === 'INDIAN').length, color: 'text-red-400' },
+          { label: 'Indian Advancers', value: indianUp, total: indianWithPrice.length, color: 'text-emerald-400' },
+          { label: 'Indian Decliners', value: indianDown, total: indianWithPrice.length, color: 'text-red-400' },
           { label: 'Intl Advancers', value: intlUp, total: allEntries.filter(e => e.market === 'INTERNATIONAL').length, color: 'text-emerald-400' },
           { label: 'Intl Decliners', value: intlDown, total: allEntries.filter(e => e.market === 'INTERNATIONAL').length, color: 'text-red-400' },
         ].map((item, i) => (

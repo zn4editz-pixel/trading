@@ -5,7 +5,7 @@ import React from 'react';
 export type IconName =
   | 'dashboard' | 'chart' | 'stocks' | 'predictions' | 'trust' | 'prices'
   | 'shield' | 'list' | 'calendar' | 'search' | 'wallet'
-  | 'daily' | 'session' | 'news' | 'crystal' | 'track' | 'gem' | 'signal' | 'bolt' | 'brain'
+  | 'daily' | 'session' | 'news' | 'crystal' | 'track' | 'gem' | 'signal' | 'bolt' | 'brain' | 'pulse'
   | 'alert' | 'clock' | 'layers' | 'target' | 'book' | 'cpu' | 'activity' | 'globe' | 'india';
 
 const paths: Record<IconName, React.ReactNode> = {
@@ -29,6 +29,7 @@ const paths: Record<IconName, React.ReactNode> = {
   signal: <><circle cx="12" cy="12" r="2" /><path d="M12 2v4M12 18v4M2 12h4M18 12h4M5 5l3 3M16 16l3 3M5 19l3-3M16 8l3-3" strokeLinecap="round" /></>,
   bolt: <><path d="M13 2L5 14h6l-1 8 8-12h-6l1-8z" strokeLinejoin="round" /></>,
   brain: <><path d="M8 5a4 4 0 018 0c2 0 3 2 3 4a3 3 0 01-2 2.8V14a2 2 0 01-4 0v-2.2A3 3 0 018 9c0-2 1-4 0-4z" /><path d="M10 17a2 2 0 004 0" strokeLinecap="round" /></>,
+  pulse: <><circle cx="12" cy="12" r="3" /><path d="M4 12h2M18 12h2M12 4v2M12 18v2" strokeLinecap="round" /><path d="M6 6l1.5 1.5M16.5 16.5L18 18M18 6l-1.5 1.5M7.5 16.5L6 18" strokeLinecap="round" /></>,
   alert: <><path d="M12 4l8 14H4L12 4z" strokeLinejoin="round" /><path d="M12 10v3M12 17h.01" strokeLinecap="round" /></>,
   clock: <><circle cx="12" cy="12" r="8" /><path d="M12 8v4l3 2" strokeLinecap="round" /></>,
   layers: <><path d="M12 3l9 5-9 5-9-5 9-5z" /><path d="M3 12l9 5 9-5M3 17l9 5 9-5" strokeLinejoin="round" /></>,
@@ -75,6 +76,7 @@ export const AI_MODULE_TABS = [
   { key: 'PREDICTIONS' as const, label: 'Predictions', icon: 'crystal' as IconName },
   { key: 'TRACK' as const, label: 'Track', icon: 'track' as IconName },
   { key: 'GEMS' as const, label: 'Gems', icon: 'gem' as IconName },
+  { key: 'STOCK_PULSE' as const, label: 'Stock Pulse', icon: 'pulse' as IconName },
   { key: 'SIGNALS' as const, label: 'Signals', icon: 'signal' as IconName },
   { key: 'STRATEGIES' as const, label: 'Strategies', icon: 'bolt' as IconName },
   { key: 'LEARNING' as const, label: 'Learning', icon: 'brain' as IconName },
